@@ -1,0 +1,283 @@
+package com.holiday.travel
+
+import android.app.AlertDialog
+import android.graphics.Color
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+
+private fun LinearLayout.equal(view: View) {
+    addView(view, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+}
+
+internal fun CatalogScreens.searchForm(): View = a.card().apply {
+    val categories = mapOf("Hotel" to R.drawable.ic_hotel, "Pesawat" to R.drawable.ic_pesawat,
+        "Kereta" to R.drawable.ic_kereta)
+    val large = resources.configuration.fontScale > 1.16f || resources.configuration.screenWidthDp < 360
+    addView(a.row().apply {
+        background = a.shape(PALE, 26)
+        a.pad(this, 3)
+        for ((name, res) in categories) {
+            val active = q.kind == name
+            val color = if (active) WHITE else MUTED
+            val tab = a.row().apply {
+                if (large) orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                minimumHeight = a.dp(48)
+                isSelected = active
+                isFocusable = true
+                background = a.ripple(if (active) TEAL else PALE, 24)
+                addView(a.icon(res, color), a.dp(18), a.dp(18))
+                addView(a.label(name, 13, true, color).apply {
+                    gravity = Gravity.CENTER
+                    a.pad(this, 3, 2)
+                })
+                setOnClickListener {
+                    if (!active) {
+                        q = when (name) {
+                            "Pesawat" -> Search(kind = name, adults = 1, cabin = "Ekonomi")
+                            "Kereta" -> Search(kind = name, origin = "GMR", dest = "YK")
+                            else -> Search(city = q.city)
+                        }
+                        a.refresh()
+                    }
+                }
+            }
+            equal(tab)
+        }
+    })
+    addView(space(12))
+    if (q.hotel) {
+        val city = db.city(q.city)
+        val chosen = db.hotels.find { it.getString("id") == q.hotelId }
+        val title = chosen?.getString("n") ?: (city.getString("n") + ", " + city.getString("p"))
+        addView(searchField("Tujuan atau nama hotel", title, R.drawable.ic_pin) { choosePlace(false) })
+    } else {
+        if (q.kind == "Pesawat") {
+            addView(CheckBox(a).apply {
+                text = "Pulang-pergi"
+                setTextColor(INK)
+                minHeight = a.dp(48)
+                isChecked = q.roundTrip
+                setOnCheckedChangeListener { _, checked ->
+                    q = q.copy(roundTrip = checked)
+                    a.refresh()
+                }
+            })
+        }
+        val places = if (q.kind == "Kereta") db.stations else db.airports
+        fun name(id: String): String {
+            val item = places.first { it.getString("id") == id }
+            return item.getString(if (q.kind == "Kereta") "b" else "n") + " (" + id + ")"
+        }
+        addView(a.row().apply {
+            if (large) orientation = LinearLayout.VERTICAL
+            val from = searchField("Dari", name(q.origin), R.drawable.ic_pin) { choosePlace(true) }
+            val to = searchField("Ke", name(q.dest), R.drawable.ic_pin) { choosePlace(false) }
+            val swap = a.iconButton(R.drawable.ic_tukar, "Tukar asal dan tujuan") {
+                q = q.copy(origin = q.dest, dest = q.origin)
+                a.refresh()
+            }
+            if (large) {
+                addView(from)
+                addView(swap, LinearLayout.LayoutParams(a.dp(48),a.dp(48)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+                addView(to)
+            } else {
+                equal(from)
+                addView(swap, a.dp(48), a.dp(48))
+                equal(to)
+            }
+        })
+    }
+    addView(space(10))
+    val days = if (q.datedReturn) shortDate(q.start) + " – " + shortDate(q.end) else shortDate(q.start)
+    val people = when {
+        q.hotel -> "${q.adults + q.children} tamu, ${q.rooms} kamar"
+        else -> "${q.adults + q.children + q.babies} orang · ${q.cabin}"
+    }
+    val date = searchField(if (q.hotel) "Tanggal" else "Berangkat", days, R.drawable.ic_kal) { calendar() }
+    val group = searchField(if (q.hotel) "Tamu & kamar" else "Penumpang", people, R.drawable.ic_tamu) { guests() }
+    if (large) {
+        addView(date)
+        addView(space(8))
+        addView(group)
+    } else addView(a.row().apply { equal(date); addView(space(8)); equal(group) })
+    addView(space(16))
+    addView(a.button("Cari " + q.kind) { submit() })
+}
+
+private fun CatalogScreens.searchField(title: String, value: String, icon: Int, action: () -> Unit) =
+    a.column().apply {
+        isFocusable = true
+        setOnClickListener { action() }
+        addView(a.label(title, 13, true, MUTED))
+        addView(space(5))
+        addView(a.row().apply {
+            minimumHeight = a.dp(50)
+            a.pad(this, 9, 7)
+            background = a.shape(PALE, 14)
+            addView(a.icon(icon), a.dp(19), a.dp(19))
+            addView(space(6))
+            addView(a.label(value, 14, true))
+        })
+        foreground = a.ripple(Color.TRANSPARENT)
+    }
+
+private fun closeMatch(query: String, value: String): Boolean {
+    val text = value.lowercase(indo)
+    if (query in text) return true
+    if (query.length !in 3..50) return false
+    return text.split(' ', ',', '-').any { word ->
+        if (kotlin.math.abs(word.length - query.length) > 1) return@any false
+        var prev = IntArray(word.length + 1) { it }
+        for (i in query.indices) {
+            val next = IntArray(word.length + 1)
+            next[0] = i + 1
+            for (j in word.indices) {
+                next[j + 1] = minOf(next[j] + 1, prev[j + 1] + 1, prev[j] + if (query[i] == word[j]) 0 else 1)
+            }
+            prev = next
+        }
+        prev.last() <= 1
+    }
+}
+
+private fun CatalogScreens.choosePlace(origin: Boolean) {
+    val label = when {
+        q.hotel -> "Kota atau nama hotel"
+        q.kind == "Kereta" -> "Kota atau stasiun"
+        else -> "Kota atau bandara"
+    }
+    a.push {
+        a.page(if (origin) "Pilih asal" else "Pilih tujuan") {
+            val input = EditText(a).apply {
+                id = View.generateViewId()
+                hint = "Ketik minimal 2 huruf"
+                setSingleLine(true)
+                setTextColor(INK)
+                setHintTextColor(MUTED)
+                minHeight = a.dp(52)
+                background = a.shape(WHITE)
+                a.pad(this, 14, 6)
+            }
+            addView(a.label(label, 14, true).apply { labelFor = input.id })
+            addView(space(6))
+            addView(input)
+            addView(space(14))
+            val list = a.column()
+            addView(list)
+            val choices = when (q.kind) {
+                "Hotel" -> db.cities + db.hotels
+                "Pesawat" -> db.airports
+                else -> db.stations
+            }
+            fun showMatches() {
+                val query = input.text.toString().trim().lowercase(indo)
+                list.removeAllViews()
+                if (query.length == 1) {
+                    list.addView(a.label("Ketik satu huruf lagi.", 15, false, MUTED))
+                    return
+                }
+                val previous = recentPlaces(origin)
+                val sorted = choices.sortedBy { previous.indexOf(it.getString("id")).let { i -> if (i < 0) Int.MAX_VALUE else i } }
+                for (item in sorted) {
+                    val id = item.getString("id")
+                    val title = item.getString("n")
+                    val subtitle = when {
+                        !q.hotel -> item.getString("b") + " (" + id + ")"
+                        item.has("k") -> db.city(item.getString("k")).getString("n") + " · " + item.getString("area")
+                        else -> item.getString("p")
+                    }
+                    if (!closeMatch(query, "$title $subtitle")) continue
+                    val recent = query.isBlank() && id in previous
+                    list.addView(a.line(title, subtitle + if (recent) " · Terakhir dicari" else "") {
+                        q = when {
+                            q.hotel -> q.copy(city = item.optString("k", id), hotelId = if (item.has("k")) id else "")
+                            origin -> q.copy(origin = id, dest = if (id == q.dest) q.origin else q.dest)
+                            else -> q.copy(dest = id, origin = if (id == q.origin) q.dest else q.origin)
+                        }
+                        a.back()
+                    })
+                    list.addView(space(5))
+                }
+                if (list.childCount == 0) list.addView(a.label("Tujuan belum tersedia. Coba kota atau nama lain."))
+            }
+            input.addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable?) = showMatches()
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            })
+            showMatches()
+        }
+    }
+}
+
+private fun CatalogScreens.guests() {
+    var draft = q
+    val box = a.column().apply { a.pad(this, 18, 8) }
+    val warning = a.label("", 14, true, 0xff913029.toInt())
+    fun counter(title: String, initial: Int, min: Int, max: Int, change: (Int) -> Unit) {
+        var value = initial
+        val number = a.label(value.toString(), 17, true).apply { gravity = Gravity.CENTER }
+        val minus = a.button("−") {}
+        val plus = a.button("+") {}
+        fun set(n: Int) {
+            value = n.coerceIn(min, max)
+            number.text = value.toString()
+            minus.isEnabled = value > min
+            plus.isEnabled = value < max
+            minus.alpha = if (minus.isEnabled) 1f else .4f
+            plus.alpha = if (plus.isEnabled) 1f else .4f
+            change(value)
+            warning.text = ""
+        }
+        minus.contentDescription = "Kurangi " + title
+        plus.contentDescription = "Tambah " + title
+        minus.setOnClickListener { set(value - 1) }
+        plus.setOnClickListener { set(value + 1) }
+        set(initial)
+        box.addView(a.row().apply {
+            equal(a.label(title, 16, true))
+            addView(minus, a.dp(48), a.dp(48))
+            addView(number, a.dp(32), -2)
+            addView(plus, a.dp(48), a.dp(48))
+        })
+        box.addView(space(8))
+    }
+    counter("Dewasa", q.adults, 1, 9) { draft = draft.copy(adults = it) }
+    if (q.kind != "Kereta") counter("Anak", q.children, 0, 8) { draft = draft.copy(children = it) }
+    if (q.hotel) counter("Kamar", q.rooms, 1, 6) { draft = draft.copy(rooms = it) }
+    else {
+        counter("Bayi", q.babies, 0, 4) { draft = draft.copy(babies = it) }
+        val classes = if (q.kind == "Kereta") listOf("Semua kelas", "Ekonomi", "Bisnis", "Eksekutif") else listOf("Ekonomi", "Bisnis")
+        box.addView(a.label("Kelas", 14, true))
+        box.addView(Spinner(a).apply {
+            minimumHeight = a.dp(48)
+            adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, classes)
+            setSelection(classes.indexOf(q.cabin).coerceAtLeast(0))
+            contentDescription = "Kelas perjalanan"
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, v: View?, p: Int, id: Long) { draft = draft.copy(cabin = classes[p]) }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        })
+    }
+    box.addView(warning)
+    val dialog = AlertDialog.Builder(a).setTitle(if (q.hotel) "Tamu dan kamar" else "Penumpang")
+        .setView(ScrollView(a).apply { addView(box) }).setNegativeButton("Batal", null).setPositiveButton("Terapkan", null).show()
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        val error = when {
+            draft.hotel && draft.adults < draft.rooms -> "Setiap kamar perlu setidaknya satu orang dewasa."
+            draft.babies > draft.adults -> "Setiap bayi perlu didampingi satu orang dewasa."
+            !draft.hotel && draft.adults + draft.children + draft.babies > 9 -> "Maksimal 9 penumpang per pesanan."
+            else -> null
+        }
+        if (error != null) warning.text = error else {
+            q = draft
+            dialog.dismiss()
+            a.refresh()
+        }
+    }
+}

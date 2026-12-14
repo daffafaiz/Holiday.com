@@ -1,0 +1,158 @@
+package com.holiday.travel
+
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.FutureTask
+
+@RunWith(AndroidJUnit4::class)
+class BookingFlowTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val address = "booking-" + UUID.randomUUID() + "@example.com"
+    private lateinit var activity: MainActivity
+
+    private fun <T> onUi(block: () -> T): T {
+        val task = FutureTask(Callable { block() })
+        instrumentation.runOnMainSync(task)
+        return task.get()
+    }
+
+    private fun views(): List<View> = buildList {
+        fun visit(view: View) {
+            if (view.visibility != View.VISIBLE) return
+            add(view)
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) visit(view.getChildAt(i))
+            }
+        }
+        visit(activity.window.decorView)
+    }
+
+    private fun View.caption() = (this as? TextView)?.text?.toString() ?: contentDescription?.toString().orEmpty()
+
+    private fun await(label: String, prefix: Boolean = false): View {
+        val deadline = SystemClock.uptimeMillis() + 15_000
+        do {
+            onUi {
+                views().firstOrNull { if (prefix) it.caption().startsWith(label) else it.caption() == label }
+            }?.let { return it }
+            SystemClock.sleep(50)
+        } while (SystemClock.uptimeMillis() < deadline)
+        val current = onUi { views().filterIsInstance<TextView>().filterNot { it is EditText }.take(4).map { it.caption() } }
+        error("Could not find $label. Current screen: $current")
+    }
+
+    private fun tap(label: String, prefix: Boolean = false) {
+        val node = await(label, prefix)
+        onUi {
+            val button = generateSequence(node) { it.parent as? View }.first { it.isClickable && it.isEnabled }
+            check(button.performClick()) { "Tap failed: $label" }
+        }
+    }
+
+    private fun signUp() {
+        await("Masuk atau daftar")
+        onUi { views().filterIsInstance<EditText>().single().setText(address) }
+        tap("Dapatkan kode demo")
+        val message = await("Kode demo di perangkat ini", prefix = true)
+        onUi {
+            val otp = Regex("[0-9]{6}").find(message.caption())!!.value
+            views().filterIsInstance<EditText>().single().setText(otp)
+        }
+        tap("Verifikasi kode")
+        await("Lengkapi profil")
+        onUi {
+            val fields = views().filterIsInstance<EditText>()
+            fields[0].setText("Penguji Holiday")
+            fields[1].setText("080000000000")
+        }
+        tap("Simpan dan lanjutkan")
+    }
+
+    private fun book(kind: String) {
+        val hotel = kind == "Hotel"
+        if (!hotel) tap(kind)
+        tap("Cari $kind")
+        val total = await("Total Rp", prefix = true)
+        val price = onUi { total.caption().removePrefix("Total ") }
+        tap("Total Rp", prefix = true)
+        tap(if (hotel) "Pesan Superior" else "Pesan tiket")
+        if (hotel) signUp()
+        await("Data pemesanan")
+        onUi {
+            val fields = views().filterIsInstance<EditText>()
+            assertEquals(address, fields[1].text.toString())
+            assertTrue(fields.size >= 4)
+            fields.drop(3).forEachIndexed { i, field -> field.setText("Tamu Uji " + (i + 1)) }
+        }
+        tap("Periksa pesanan")
+        await(price)
+        tap("Buat pesanan simulasi")
+        await(price)
+        tap("Simulasikan pembayaran")
+        tap(if (hotel) "Buka voucher hotel" else "Buka e-tiket")
+        await("Simpan sebagai PDF")
+        await("Kode QR untuk pesanan HC", prefix = true)
+        tap("Kembali")
+        tap("Kembali")
+        tap("Beranda")
+    }
+
+    @Test
+    fun guestCanResumeHotelCheckoutThenBookFlightsAndTrains() {
+        val context = instrumentation.targetContext
+        val launch = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        activity = instrumentation.startActivitySync(launch) as MainActivity
+        val guest = context.getSharedPreferences("catalog_guest", Context.MODE_PRIVATE)
+        val previousSearch = guest.getString("recent", null)
+        val onboarded = onUi { activity.account.onboarded }
+        try {
+            assumeTrue("Run on a signed-out emulator", onUi { activity.account.userId == null })
+            if (!onboarded) {
+                tap("Lewati perkenalan")
+                tap("Lihat-lihat dulu")
+            }
+            book("Hotel")
+            book("Pesawat")
+            book("Kereta")
+            onUi {
+                val owner = requireNotNull(activity.account.userId)
+                BookingStore(activity).use { db ->
+                    val orders = db.list(owner)
+                    assertEquals(setOf("hotel", "pesawat", "kereta"), orders.map { it.kind }.toSet())
+                    assertEquals(3, orders.size)
+                    assertTrue(orders.all { it.status == "CONFIRMED" })
+                }
+            }
+        } finally {
+            onUi {
+                val account = activity.account
+                if (account.email == address) {
+                    val user = requireNotNull(account.userId)
+                    BookingStore(activity).use { db ->
+                        db.list(user).forEach { db.cancel(user, it.id, it.fee(System.currentTimeMillis())) }
+                    }
+                    activity.bookings.deleteAccount(user)
+                    activity.clearAccountData(user)
+                    account.delete()
+                }
+                guest.edit().putString("recent", previousSearch).apply()
+                account.onboarded = onboarded
+                activity.finish()
+            }
+        }
+    }
+}

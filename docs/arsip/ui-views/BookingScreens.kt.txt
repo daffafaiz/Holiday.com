@@ -1,0 +1,489 @@
+package com.holiday.travel
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Typeface
+import android.net.Uri
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import java.text.NumberFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+
+class BookingScreens(private val a: MainActivity) {
+    private val db = BookingStore(a)
+    private val locale = Locale.forLanguageTag("id-ID")
+    private val date = DateTimeFormatter.ofPattern("d MMM yyyy",locale)
+    private val clock = DateTimeFormatter.ofPattern("d MMM, HH.mm",locale)
+    private val methods = listOf("QRIS","Virtual account","E-wallet","Kartu kredit atau debit")
+    private val owner get() = a.account.current?.id
+    private val picker by lazy { a.getSharedPreferences("booking_picker",Activity.MODE_PRIVATE) }
+    private var chosenTab = 0
+
+    private data class Draft(
+        val offer: BookingOffer, val owner: String, val request: String = UUID.randomUUID().toString(),
+        var name: String, var email: String, var phone: String, val names: MutableList<String>,
+        var promo: String = "", var method: String = "QRIS", var order: String? = null
+    )
+    private var draft: Draft? = null
+
+    private fun amount(v: Long) = "Rp" + NumberFormat.getIntegerInstance(locale).format(v)
+    private fun dates(start: LocalDate,end: LocalDate) =
+        if (start == end) date.format(start) else date.format(start) + " – " + date.format(end)
+    private fun timestamp(t: Long, zone: String = "Asia/Jakarta") =
+        clock.format(Instant.ofEpochMilli(t).atZone(ZoneId.of(zone))) + " " + when(zone) {
+            "Asia/Makassar" -> "WITA"
+            "Asia/Jayapura" -> "WIT"
+            else -> "WIB"
+        }
+    private fun message(text: String) = Toast.makeText(a,text,Toast.LENGTH_LONG).show()
+    private fun LinearLayout.section(s: String) {
+        val title = a.label(s,19,true)
+        title.setPadding(0,a.dp(20),0,a.dp(8))
+        addView(title)
+    }
+    private fun LinearLayout.note(s: String) {
+        val text = a.label(s,14,false,MUTED)
+        text.setPadding(0,a.dp(5),0,a.dp(7))
+        addView(text)
+    }
+    private fun LinearLayout.padRow(view: View) {
+        addView(view, LinearLayout.LayoutParams(-1,-2).apply { topMargin = a.dp(6); bottomMargin = a.dp(4) })
+    }
+    private fun LinearLayout.panel(content: LinearLayout.()->Unit) = padRow(a.card().apply(content))
+    private fun LinearLayout.field(title: String, value: String = "", type: Int = InputType.TYPE_CLASS_TEXT,
+                                   single: Boolean = true): EditText {
+        val edit = EditText(a).apply {
+            id = View.generateViewId()
+            inputType = type
+            setSingleLine(single)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(if (single) 120 else 1500))
+            setText(value)
+            setTextColor(INK)
+            textSize = 16f
+            minHeight = a.dp(48)
+        }
+        val titleView = a.label(title,14,true)
+        titleView.setPadding(0,a.dp(8),0,0)
+        titleView.labelFor = edit.id
+        addView(titleView)
+        addView(edit,LinearLayout.LayoutParams(-1,-2))
+        return edit
+    }
+    private fun priceRule(o: BookingOffer) = if (o.isHotel)
+        "${o.quantity} kamar × ${o.units} malam × ${amount(o.unitPrice)}"
+    else "${o.quantity} tiket × ${o.units} arah × ${amount(o.unitPrice)}"
+    private fun policy(o: BookingOffer) = if (o.freeCancellation)
+        "Batal gratis sebelum ${timestamp(o.cancelDeadline,o.zoneId)}. Setelahnya, biaya batal 25% dari total pembayaran."
+    else "Biaya pembatalan 100% dari total pembayaran."
+    private fun status(s: String) = when(s) {
+        "HELD" -> "Menunggu bayar"
+        "CONFIRMED" -> "Terkonfirmasi"
+        "EXPIRED" -> "Kedaluwarsa"
+        "COMPLETED" -> "Selesai"
+        else -> "Dibatalkan"
+    }
+
+    fun available(offer: BookingOffer) = runCatching { db.available(offer) }.getOrDefault(0)
+    fun productReviews(productId: String): List<Pair<Int,String>> = db.productReviews(productId)
+    fun deleteAccount(userId: String) {
+        clearSession()
+        db.anonymize(userId)
+    }
+    fun close() = db.close()
+    fun clearSession() { draft = null; chosenTab = 0; picker.edit().clear().apply() }
+    internal fun nextOrder(userId: String): LocalOrder? = db.list(userId).firstOrNull { it.status == "CONFIRMED" }
+    private fun tone(s: String) = when(s) {
+        "CONFIRMED","COMPLETED" -> Tone.SUCCESS
+        "HELD" -> Tone.WARNING
+        else -> Tone.ERROR
+    }
+    private fun kindIcon(kind: String) = when(kind.lowercase()) {
+        "pesawat" -> R.drawable.ic_pesawat
+        "kereta" -> R.drawable.ic_kereta
+        else -> R.drawable.ic_hotel
+    }
+    private fun relative(o: LocalOrder): String {
+        val distance = o.start.toEpochDay() - LocalDate.now(ZoneId.of(o.zone)).toEpochDay()
+        return when {
+            distance < 0 -> "Sedang berlangsung"
+            distance == 0L -> "Hari ini"
+            distance == 1L -> "Besok"
+            else -> "$distance hari lagi"
+        }
+    }
+    /** Kartu pesanan: judul, tanggal, status, produk, kode, dan aksi utama. */
+    internal fun tripCard(o: LocalOrder): View = a.column().apply {
+        background = a.shape(WHITE, 20); a.pad(this, 16)
+        isFocusable = true; foreground = a.ripple(android.graphics.Color.TRANSPARENT, 20)
+        setOnClickListener { a.push { detail(o.id) } }
+        addView(a.row().apply {
+            gravity = Gravity.TOP
+            addView(a.column().apply {
+                addView(a.label(o.title, 17, true))
+                val when_ = dates(o.start, o.end) + if (o.status == "CONFIRMED") " · " + relative(o) else ""
+                addView(a.label(when_, 13, false, MUTED).apply { setPadding(0, a.dp(4), 0, 0) })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(a.badge(status(o.status), tone(o.status)))
+        })
+        addView(a.row().apply {
+            background = a.shape(PALE, 14); a.pad(this, 12, 10)
+            addView(a.icon(kindIcon(o.kind), PRIMARY_DARK), a.dp(20), a.dp(20))
+            addView(a.label(o.detail, 14, false, INK).apply { setPadding(a.dp(10), 0, 0, 0); maxLines = 2 },
+                LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = a.dp(12) })
+        addView(a.row().apply {
+            setPadding(0, a.dp(12), 0, 0)
+            addView(a.column().apply {
+                addView(a.label(amount(o.total), 16, true, PRIMARY_DARK).apply { fontFeatureSettings = "tnum" })
+                addView(a.label(o.code, 12, false, MUTED).apply { setPadding(0, a.dp(2), 0, 0); fontFeatureSettings = "tnum" })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            when (o.status) {
+                "HELD" -> addView(a.button("Bayar sekarang") { a.push { detail(o.id) } })
+                "CONFIRMED" -> addView(a.outlineButton(if (o.kind.equals("hotel", true)) "Lihat voucher" else "Lihat e-tiket") { a.push { ticket(o.id) } })
+                "COMPLETED" -> if (o.kind.equals("hotel", true) && owner?.let { u -> db.reviews(u).none { it.orderId == o.id } } == true)
+                    addView(a.outlineButton("Beri ulasan") { a.push { reviewForm(o) } })
+                "CANCELLED" -> addView(a.outlineButton("Detail refund") { a.push { detail(o.id) } })
+            }
+        })
+    }
+    fun nextTrip(userId: String): String? = db.list(userId).firstOrNull {
+        val today = LocalDate.now(ZoneId.of(it.zone))
+        it.status=="CONFIRMED" && it.start in today..today.plusDays(1)
+    }?.title
+
+    fun checkout(offer: BookingOffer) {
+        val account = a.account.current ?: return a.requireLogin { checkout(offer) }
+        val d = draft?.takeIf { it.owner==account.id && it.offer==offer && it.order==null } ?: Draft(offer,account.id,
+            name=account.name,email=account.email,phone=account.phone,names=MutableList(offer.travelerCount) { "" })
+        draft=d
+        a.page("Data pemesanan") {
+            panel {
+                addView(a.label(offer.title,21,true))
+                note(offer.detail)
+                addView(a.label(dates(offer.start,offer.end),15,true,TEAL))
+            }
+            section("Kontak pemesan")
+            val contact = field("Nama lengkap",d.name)
+            val email = field("Email",d.email,InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+            val phone = field("Nomor HP",d.phone,InputType.TYPE_CLASS_PHONE)
+            val person = if (offer.isHotel) "Tamu" else "Penumpang"
+            section("Data " + person.lowercase(locale))
+            val people = mutableListOf<EditText>()
+            for (index in d.names.indices) {
+                val nameField = field("$person ${index+1} · nama sesuai identitas", d.names[index])
+                people += nameField
+                val saved = a.account.travelers().map { it.name }
+                val choices = (listOf(contact.text.toString()) + saved).filter(String::isNotBlank).distinct()
+                if (choices.isNotEmpty() || index == 0) {
+                    addView(a.line("Pilih nama tersimpan","") {
+                        val currentChoices = (listOf(contact.text.toString().trim()) + saved).filter(String::isNotBlank).distinct()
+                        if (currentChoices.isEmpty()) message("Isi nama pemesan atau tambahkan penumpang di Akun.")
+                        else AlertDialog.Builder(a).setTitle("Nama $person").setItems(currentChoices.toTypedArray()) { _, i ->
+                            nameField.setText(currentChoices[i])
+                        }.setNegativeButton("Tutup",null).show()
+                    })
+                }
+            }
+            padRow(a.button("Periksa pesanan") {
+                val bad = when {
+                    contact.text.trim().length < 2 -> contact to "Isi nama lengkap pemesan."
+                    !android.util.Patterns.EMAIL_ADDRESS.matcher(email.text.trim()).matches() -> email to "Periksa alamat email."
+                    !phone.text.toString().replace(Regex("[ ()-]"),"").matches(Regex("\\+?[0-9]{8,15}")) -> phone to "Masukkan 8 sampai 15 angka."
+                    else -> people.firstOrNull { it.text.trim().length < 2 }?.let { it to "Isi nama sesuai identitas." }
+                }
+                if (bad != null) { bad.first.error=bad.second; bad.first.requestFocus() }
+                else {
+                    d.name=contact.text.toString().trim(); d.email=email.text.toString().trim(); d.phone=phone.text.toString().trim()
+                    people.forEachIndexed { i, field -> d.names[i]=field.text.toString().trim() }
+                    a.push { reviewCheckout(d) }
+                }
+            })
+        }
+    }
+
+    private fun reviewCheckout(d: Draft) {
+        if(owner != d.owner) return a.home()
+        d.order?.let { return detail(it) }
+        val o=d.offer
+        val discount = try { db.previewPromo(d.promo,o.subtotal) } catch (_: IllegalArgumentException) { d.promo=""; 0L }
+        a.page("Periksa pesanan") {
+            panel {
+                addView(a.label(o.title,21,true)); note(o.detail)
+                addView(a.label(dates(o.start,o.end),15,true,TEAL)); note(d.names.joinToString(", "))
+            }
+            section("Rincian harga")
+            addView(a.line(priceRule(o), amount(o.subtotal) + " termasuk pajak dan biaya"))
+            addView(a.line(if (d.promo.isEmpty()) "Pakai kode promo" else d.promo, if (discount>0) "Potongan " + amount(discount) else "Lihat promo tersedia") {
+                val codes=listOf("LIBURAN10","HEMAT50","")
+                AlertDialog.Builder(a).setTitle("Pilih promo").setItems(arrayOf(
+                    "LIBURAN10 · Diskon 10% hingga Rp150.000, minimal Rp500.000",
+                    "HEMAT50 · Potongan Rp50.000, minimal Rp400.000","Tanpa promo")) { _,i ->
+                    try { db.previewPromo(codes[i],o.subtotal); d.promo=codes[i]; reviewCheckout(d) }
+                    catch(e: IllegalArgumentException) { message(e.message.orEmpty()) }
+                }.setNegativeButton("Tutup",null).show()
+            })
+            section("Metode pembayaran")
+            val radios = RadioGroup(a)
+            methods.forEach { method ->
+                val radio = RadioButton(a).apply {
+                    id=View.generateViewId(); text=method; setTextColor(INK); textSize=16f; minHeight=a.dp(48)
+                    setOnCheckedChangeListener { _, checked -> if (checked) d.method=method }
+                }
+                radios.addView(radio); radio.isChecked=d.method==method
+            }
+            addView(radios)
+            section("Ketentuan pembatalan"); note(policy(o))
+            panel {
+                addView(a.label("Total pembayaran",14,false,MUTED))
+                addView(a.label(amount(o.subtotal-discount),26,true))
+                note("Pemesanan simulasi di perangkat ini. Tidak ada uang yang ditagihkan.")
+                padRow(a.button("Buat pesanan simulasi") {
+                    try {
+                        if (owner!=d.owner) return@button a.home()
+                        val id=db.hold(d.owner,d.request,o,d.name,d.email,d.phone,d.names,d.method,d.promo)
+                        d.order=id
+                        chosenTab=0
+                        a.openTab("Pesanan")
+                        a.push { detail(id) }
+                    } catch(e: IllegalArgumentException) { message(e.message.orEmpty()) }
+                })
+            }
+        }
+    }
+
+    fun orders() {
+        val user=owner ?: return a.requireLogin { orders() }
+        val all=db.list(user)
+        val titles=listOf("Aktif","Selesai","Dibatalkan")
+        val matches=all.filter { when(chosenTab) {
+            0 -> it.status in setOf("HELD","CONFIRMED")
+            1 -> it.status=="COMPLETED"
+            else -> it.status in setOf("EXPIRED","CANCELLED")
+        } }
+        a.page("", "Pesanan") {
+            addView(a.shellHeader { a.push { notifications() } })
+            val active=all.count { it.status in setOf("HELD","CONFIRMED") }
+            addView(a.row().apply {
+                setPadding(0,a.dp(16),0,a.dp(12))
+                addView(a.label("Pesanan saya",28,true),LinearLayout.LayoutParams(0,-2,1f))
+                if(active>0) addView(a.badge("$active aktif",Tone.INFO))
+            })
+            // Tab status: pil teal di tab aktif, dalam satu wadah putih.
+            addView(a.row().apply {
+                background=a.shape(WHITE,999); a.pad(this,4)
+                titles.forEachIndexed { i,title ->
+                    val on=i==chosenTab
+                    addView(a.label(title,14,true,if(on) WHITE else MUTED).apply {
+                        gravity=Gravity.CENTER; minHeight=a.dp(44)
+                        background=if(on) a.shape(TEAL,999) else a.ripple(WHITE,999)
+                        isFocusable=true; isSelected=on; contentDescription="Tab $title"
+                        setOnClickListener { chosenTab=i; orders() }
+                    },LinearLayout.LayoutParams(0,-2,1f))
+                }
+            })
+            if(matches.isEmpty()) {
+                addView(a.card().apply {
+                    addView(a.label(listOf("Belum ada perjalanan aktif","Belum ada perjalanan selesai","Belum ada pembatalan")[chosenTab],18,true))
+                    addView(a.vgap(6))
+                    addView(a.label(listOf("Pilih hotel atau tiket di Beranda untuk memulai perjalanan.","Pesanan pindah ke sini setelah perjalanan berakhir.","Pesanan yang dibatalkan atau kedaluwarsa muncul di sini.")[chosenTab],15,false,MUTED))
+                    if(chosenTab==0) { addView(a.vgap(16)); addView(a.button("Cari perjalanan"){ a.home() }) }
+                },LinearLayout.LayoutParams(-1,-2).apply { topMargin=a.dp(16) })
+            }
+            var previous: LocalOrder?=null
+            matches.forEach { o ->
+                val prev=previous
+                // Pesanan dengan tanggal berdekatan dikelompokkan sebagai satu perjalanan (PS-7).
+                if(prev==null || o.start>prev.end.plusDays(1)) section(date.format(o.start))
+                padRow(tripCard(o))
+                previous=o
+            }
+        }
+    }
+
+    fun detail(id: String) {
+        val user=owner ?: return a.requireLogin { detail(id) }
+        val o=db.get(user,id) ?: return orders()
+        a.page(if (o.status=="HELD") "Pembayaran" else "Detail pesanan") {
+            addView(a.label(status(o.status),15,true,TEAL))
+            section(o.title); note(o.detail); addView(a.label(dates(o.start,o.end),16,true))
+            note("Kode pesanan " + o.code)
+            panel {
+                addView(a.label("Total pembayaran",14,false,MUTED))
+                addView(a.label(amount(o.total),27,true)); note(o.method + " · Pajak dan biaya termasuk")
+                if(o.discount>0) note(o.promo + " menghemat " + amount(o.discount))
+            }
+            when(o.status) {
+                "HELD" -> {
+                    val countdown=a.label("",17,true,TEAL)
+                    addView(countdown)
+                    fun tick() {
+                        val left=(o.deadline-System.currentTimeMillis()+999)/1000
+                        if(left<=0) { if(countdown.isAttachedToWindow && owner==user) detail(id); return }
+                        countdown.text="Sisa waktu " + String.format(locale,"%02d:%02d",left/60,left%60)
+                        countdown.postDelayed({ if(countdown.isAttachedToWindow) tick() },1000)
+                    }
+                    tick()
+                    note("Pembayaran simulasi. Jangan transfer uang atau masukkan data kartu.")
+                    padRow(a.button("Simulasikan pembayaran") {
+                        if(owner!=user) return@button a.home()
+                        if(!db.pay(user,id)) message("Waktu pembayaran sudah habis. Buat pesanan baru.")
+                        detail(id)
+                    })
+                    addView(a.line("Batalkan tagihan","") { cancel(o,user) })
+                }
+                "CONFIRMED","COMPLETED" -> {
+                    padRow(a.button(if(o.kind.equals("hotel",true)) "Buka voucher hotel" else "Buka e-tiket") { a.push { ticket(id) } })
+                    if(o.status=="CONFIRMED") addView(a.line("Batalkan pesanan","Lihat biaya dan jumlah refund") { cancel(o,user) })
+                    else if(o.kind.equals("hotel",true) && db.reviews(user).none { it.orderId==id }) {
+                        addView(a.line("Tulis ulasan","Bagikan pengalaman menginap") { a.push { reviewForm(o) } })
+                    }
+                }
+                "CANCELLED" -> db.refund(user,id)?.let { (refund,fee) ->
+                    section("Refund simulasi selesai"); note("Biaya batal " + amount(fee)); addView(a.label("Jumlah kembali " + amount(refund),17,true))
+                }
+                "EXPIRED" -> { note("Waktu bayar habis. Kamar atau kursi sudah dilepas."); padRow(a.button("Cari perjalanan lagi"){ a.home() }) }
+            }
+            section("Riwayat pesanan")
+            db.events(user,id).forEach { event -> addView(a.line(event.message,timestamp(event.time,o.zone))) }
+            addView(a.line("Bantuan pesanan","Ajukan pertanyaan atau perubahan jadwal") { a.push { a.accountUi.support(id) } })
+        }
+    }
+
+    private fun cancel(o: LocalOrder,user: String) {
+        val fee=o.fee(System.currentTimeMillis())
+        val description=if(o.status=="HELD") "Tagihan belum dibayar. Stok akan dilepas." else
+            "Telah dibayar: ${amount(o.total)}\nBiaya batal: ${amount(fee)}\nJumlah kembali: ${amount(o.total-fee)}\n\nRefund diproses dalam simulasi lokal."
+        AlertDialog.Builder(a).setTitle("Batalkan pesanan ini?").setMessage(description)
+            .setNegativeButton("Kembali",null).setPositiveButton("Batalkan pesanan") { _,_ ->
+                if(owner==user) {
+                    if(!db.cancel(user,o.id,fee)) message("Status atau biaya berubah. Periksa kembali pesanan.")
+                    detail(o.id)
+                }
+            }.show()
+    }
+
+    fun notifications() {
+        val user=owner ?: return a.requireLogin { notifications() }
+        val receiveTrips = a.account.preference("trip")
+        val receivePromos = a.account.preference("promo")
+        val events = if (receiveTrips) db.events(user) else emptyList()
+        val promo = receivePromos && runCatching { db.previewPromo("LIBURAN10",500000L) }.isSuccess
+        a.page("Notifikasi") {
+            if (!receiveTrips) {
+                section("Info perjalanan dinonaktifkan")
+                note("Aktifkan di Akun, lalu pilih Pengaturan untuk melihat pembaruan pesanan.")
+            } else if(events.isEmpty()) {
+                section("Belum ada kabar perjalanan")
+                note("Status pembayaran, tiket, dan refund akan muncul setelah kamu memesan.")
+            }
+            if(promo) {
+                addView(a.line("Diskon 10% dengan LIBURAN10", "Minimal Rp500.000, potongan maksimal Rp150.000. Berlaku untuk pesanan simulasi.") { a.home() })
+            }
+            events.forEach { event -> addView(a.line(event.message,event.title + "\n" + timestamp(event.time,event.zone)) { a.push { detail(event.orderId) } }) }
+        }
+    }
+
+    private fun ticket(id: String) {
+        val user=owner ?: return a.home()
+        val o=db.get(user,id)?.takeIf { it.status in setOf("CONFIRMED","COMPLETED") } ?: return detail(id)
+        a.page(if(o.kind.equals("hotel",true)) "Voucher hotel" else "E-tiket") {
+            panel {
+                addView(a.label(o.title,23,true)); note(o.detail)
+                addView(a.label(dates(o.start,o.end),17,true)); note(db.names(user,id).joinToString(", "))
+                val qr=ImageView(a).apply { contentDescription="Kode QR untuk pesanan " + o.code; setImageBitmap(BookingTicket.qr(o.code)) }
+                addView(qr,LinearLayout.LayoutParams(a.dp(176),a.dp(176)).apply { gravity=Gravity.CENTER_HORIZONTAL })
+                addView(a.label(o.code,20,true).apply { gravity=Gravity.CENTER })
+                note("Tiket simulasi tersimpan di perangkat dan dapat dibuka tanpa internet.")
+            }
+            padRow(a.button("Simpan sebagai PDF") {
+                picker.edit().putString("pdf_id",id).putString("pdf_owner",user).apply()
+                val intent=Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE)
+                    .putExtra(Intent.EXTRA_TITLE,"Holiday-"+o.code+".pdf")
+                try { a.startActivityForResult(intent,8411) } catch(_:android.content.ActivityNotFoundException) { message("Pemilih berkas tidak tersedia di perangkat ini.") }
+            })
+        }
+    }
+
+    fun reviews() {
+        val user=owner ?: return a.requireLogin { reviews() }
+        val done=db.reviews(user)
+        val pending=db.list(user).filter { it.status=="COMPLETED" && it.kind.equals("hotel",true) && done.none { r->r.orderId==it.id } }
+        a.page("Ulasan saya") {
+            if(done.isEmpty() && pending.isEmpty()) {
+                section("Belum ada hotel untuk diulas"); note("Kamu bisa memberi ulasan setelah waktu check-out pesanan hotel berakhir.")
+            }
+            if(pending.isNotEmpty()) section("Menunggu ulasan")
+            pending.forEach { o -> addView(a.line(o.title,dates(o.start,o.end)) { a.push { reviewForm(o) } }) }
+            if(done.isNotEmpty()) section("Sudah diulas")
+            done.forEach { r ->
+                panel {
+                    addView(a.label(r.title,17,true)); addView(a.label("${r.score}/10",18,true,TEAL)); note(r.body)
+                    if(r.photo.isNotBlank()) addView(a.line("Lihat foto ulasan","") {
+                        try { a.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(r.photo),"image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                        catch(_:Exception) { message("Foto tidak tersedia. Periksa berkas di perangkat.") }
+                    })
+                }
+            }
+        }
+    }
+
+    private fun reviewForm(o: LocalOrder) {
+        val user=owner ?: return a.home()
+        if(db.get(user,o.id)?.status!="COMPLETED") return reviews()
+        val key="review_"+o.id
+        a.page("Tulis ulasan") {
+            addView(a.label(o.title,22,true)); note(dates(o.start,o.end))
+            section("Skor menginap")
+            val scores=Spinner(a)
+            scores.adapter=ArrayAdapter(a,android.R.layout.simple_spinner_dropdown_item,(1..10).map { "$it dari 10" })
+            scores.setSelection(picker.getInt(key+"_score",8)-1)
+            scores.contentDescription="Skor menginap"; addView(scores)
+            val body=field("Ceritakan pengalamanmu",picker.getString(key+"_text","").orEmpty(),InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,false)
+            val photo=picker.getString(key+"_photo","").orEmpty()
+            addView(a.line(if(photo.isEmpty()) "Tambahkan foto" else "Ganti foto terpilih","Opsional") {
+                picker.edit().putString(key+"_text",body.text.toString()).putInt(key+"_score",scores.selectedItemPosition+1)
+                    .putString("review_id",o.id).putString("review_owner",user).apply()
+                try { a.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),8412) }
+                catch(_:android.content.ActivityNotFoundException) { message("Pemilih foto tidak tersedia.") }
+            })
+            padRow(a.button("Simpan ulasan") {
+                val text=body.text.toString().trim()
+                if(text.isEmpty()) { body.error="Tuliskan pengalamanmu."; body.requestFocus() }
+                else if(owner==user && db.review(user,o.id,scores.selectedItemPosition+1,text,photo)) {
+                    picker.edit().remove(key+"_score").remove(key+"_text").remove(key+"_photo").apply(); reviews()
+                } else { message("Ulasan untuk pesanan ini sudah tersimpan."); reviews() }
+            })
+        }
+    }
+
+    fun onActivityResult(requestCode: Int,resultCode: Int,data: Intent?) {
+        if(resultCode!=Activity.RESULT_OK || requestCode !in 8411..8412) return
+        val uri=data?.data ?: return
+        val user=owner ?: return
+        if(requestCode==8411 && picker.getString("pdf_owner","")==user) {
+            val id=picker.getString("pdf_id","").orEmpty()
+            val o=db.get(user,id)?.takeIf { it.status in setOf("CONFIRMED","COMPLETED") } ?: return
+            try {
+                val output=a.contentResolver.openOutputStream(uri) ?: error("Berkas tidak dapat dibuka")
+                output.use { BookingTicket.write(it,o,db.names(user,id), dates(o.start,o.end),amount(o.total)) }
+                message("PDF tersimpan.")
+            } catch(_:Exception) { message("PDF gagal disimpan. Pilih lokasi lain dan coba lagi.") }
+        } else if(requestCode==8412 && picker.getString("review_owner","")==user) {
+            val id=picker.getString("review_id","").orEmpty()
+            val o=db.get(user,id) ?: return
+            try {
+                a.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                picker.edit().putString("review_"+id+"_photo",uri.toString()).apply()
+            } catch(_:SecurityException) { message("Foto tidak bisa dibuka kembali. Pilih foto lain.") }
+            reviewForm(o)
+        }
+    }
+}

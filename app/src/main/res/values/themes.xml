@@ -1,0 +1,6 @@
+<resources>
+    <style name="HolidayTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#2C99D5</item>
+        <item name="android:windowBackground">#F8FAFC</item>
+    </style>
+</resources>

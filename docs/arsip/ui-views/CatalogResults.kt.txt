@@ -1,0 +1,346 @@
+package com.holiday.travel
+
+import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import org.json.JSONObject
+import java.time.LocalDate
+import java.util.concurrent.Executors
+
+internal class ResultState {
+    var sort = 0
+    var filters = ResultFilters()
+    var map = false
+}
+
+internal data class ResultFilters(
+    val price: Long? = null, val category: String? = null,
+    val stars: Int = 0, val score: Int = 0, val cancel: Boolean = false,
+    val amenities: Set<String> = emptySet(), val operator: String? = null,
+    val time: Int = 0, val direct: Boolean = false
+) {
+    fun applyTo(item: ResultItem, query: Search): ResultItem? {
+        val product = item.product
+        if (query.hotel) {
+            if (category != null && category != product.getString("tipe")) return null
+            if (product.getInt("bt") < stars || product.getDouble("sk") < score) return null
+            if (!product.amenities.containsAll(amenities)) return null
+        } else {
+            if (operator != null && product.displayName != operator) return null
+            if (direct && product.optInt("tr") > 0) return null
+            if (category != null && query.ticketClass(product) != category) return null
+            val hour = product.getString("j").substringBefore('.').toInt()
+            if (time > 0 && hour / 6 + 1 != time) return null
+        }
+        val rates = item.rates.filter { rate ->
+            rate.available && (price == null || rate.offer.subtotal <= price) &&
+                (!cancel || rate.offer.canCancelNow()) &&
+                ("sarapan" !in amenities || rate.room?.optBoolean("sarapan") == true)
+        }
+        return if (rates.isEmpty()) null else item.copy(rates = rates)
+    }
+}
+
+private val catalogWorker = Executors.newSingleThreadExecutor()
+
+internal fun <T> CatalogScreens.loadInto(
+    target: LinearLayout, read: () -> T, render: LinearLayout.(T) -> Unit
+) {
+    target.removeAllViews()
+    target.addView(a.label("Memeriksa harga dan ketersediaan…", 15, false, MUTED))
+    catalogWorker.execute {
+        val response = runCatching(read)
+        a.runOnUiThread {
+            if (a.isDestroyed || a.isFinishing || target.rootView !== a.window.decorView) return@runOnUiThread
+            target.removeAllViews()
+            response.onSuccess { target.render(it) }.onFailure {
+                target.addView(a.line("Data belum berhasil dimuat", "Ketuk untuk mencoba lagi") {
+                    loadInto(target, read, render)
+                })
+            }
+        }
+    }
+}
+
+internal fun BookingOffer.canCancelNow() = freeCancellation && System.currentTimeMillis() < cancelDeadline
+
+internal fun Search.description(): String {
+    val dates = shortDate(start) + if (datedReturn) " – " + shortDate(end) else ""
+    val count = if (hotel) "${adults + children} tamu · $rooms kamar" else "${adults + children + babies} penumpang"
+    return "$dates · $count"
+}
+
+private fun CatalogScreens.filterDialog(current: ResultFilters, apply: (ResultFilters) -> Unit) {
+    val form = a.column().apply { a.pad(this, 20, 8) }
+    fun heading(text: String) {
+        form.addView(space(10))
+        form.addView(a.label(text, 15, true))
+    }
+    fun spinner(title: String, list: List<String>, value: Int): Spinner {
+        heading(title)
+        return Spinner(a).also { field ->
+            field.contentDescription = title
+            field.adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, list)
+            field.minimumHeight = a.dp(48)
+            field.setSelection(value.coerceAtLeast(0))
+            form.addView(field)
+        }
+    }
+    fun check(text: String, value: Boolean) = CheckBox(a).apply {
+        this.text = text
+        minHeight = a.dp(48)
+        isChecked = value
+        setTextColor(INK)
+        form.addView(this)
+    }
+    heading("Harga total maksimum (Rp)")
+    val price = EditText(a).apply {
+        inputType = InputType.TYPE_CLASS_NUMBER
+        hint = "Tanpa batas"
+        contentDescription = "Harga total maksimum dalam rupiah"
+        setText(current.price?.toString().orEmpty())
+        form.addView(this)
+    }
+    val choices = if (q.hotel) db.hotels.map { it.getString("tipe") }.distinct()
+        else db.tickets(q.kind).map { q.ticketClass(it) }.distinct()
+    val category = spinner(if (q.hotel) "Tipe penginapan" else "Kelas", listOf("Semua") + choices,
+        choices.indexOf(current.category.orEmpty()) + 1)
+    val collect: () -> ResultFilters
+    if (q.hotel) {
+        val stars = spinner("Minimal bintang", listOf("Semua", "1", "2", "3", "4", "5"), current.stars)
+        val score = spinner("Skor ulasan", listOf("Semua", "7 ke atas", "8 ke atas", "9 ke atas"),
+            (current.score - 6).coerceAtLeast(0))
+        val cancel = check("Batal gratis", current.cancel)
+        heading("Fasilitas")
+        val amenities = facilities.mapValues { (key, label) -> check(label, key in current.amenities) }
+        collect = {
+            ResultFilters(stars = stars.selectedItemPosition, score = if (score.selectedItemPosition == 0) 0 else score.selectedItemPosition + 6,
+                cancel = cancel.isChecked, amenities = amenities.filterValues { it.isChecked }.keys)
+        }
+    } else {
+        val names = db.tickets(q.kind).map { it.displayName }.distinct()
+        val operator = spinner("Operator", listOf("Semua") + names, names.indexOf(current.operator.orEmpty()) + 1)
+        val time = spinner("Jam berangkat", listOf("Semua", "00.00 – 05.59", "06.00 – 11.59",
+            "12.00 – 17.59", "18.00 – 23.59"), current.time)
+        val direct = if (q.kind == "Pesawat") check("Tanpa transit", current.direct) else null
+        collect = {
+            ResultFilters(operator = names.getOrNull(operator.selectedItemPosition - 1),
+                time = time.selectedItemPosition, direct = direct?.isChecked == true)
+        }
+    }
+    val dialog = AlertDialog.Builder(a).setTitle("Filter pencarian")
+        .setView(ScrollView(a).apply { addView(form) })
+        .setNegativeButton("Batal", null).setNeutralButton("Hapus filter") { _, _ -> apply(ResultFilters()) }
+        .setPositiveButton("Terapkan", null).show()
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        val limit = price.text.toString().toLongOrNull()
+        if (price.text.isNotEmpty() && (limit == null || limit <= 0)) {
+            price.error = "Masukkan harga lebih besar dari nol."
+            price.requestFocus()
+        } else {
+            dialog.dismiss()
+            apply(collect().copy(price = limit, category = choices.getOrNull(category.selectedItemPosition - 1)))
+        }
+    }
+}
+
+internal fun CatalogScreens.results(state: ResultState = ResultState()) {
+    val query = q
+    val title = if (query.hotel) db.city(query.city).displayName else query.origin + " ke " + query.dest
+    val sorts = listOf("Rekomendasi", "Harga terendah", if (query.hotel) "Skor tertinggi" else "Durasi tercepat")
+    a.page(title) {
+        addView(a.line(query.description(), "Ubah pencarian") { a.home() })
+        addView(space(10))
+        val actions = a.row()
+        fun option(icon: Int, title: String, onClick: () -> Unit) {
+            val view = a.column().apply {
+                minimumHeight = a.dp(54)
+                gravity = Gravity.CENTER
+                background = a.ripple()
+                isFocusable = true
+                addView(a.icon(icon))
+                addView(a.label(title, 13, true, TEAL).apply { gravity = Gravity.CENTER })
+                setOnClickListener { onClick() }
+            }
+            actions.addView(view, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        option(R.drawable.ic_saring, if (state.filters == ResultFilters()) "Filter" else "Filter aktif") {
+            filterDialog(state.filters) { state.filters = it; results(state) }
+        }
+        option(R.drawable.ic_urut, "Urutkan") {
+            AlertDialog.Builder(a).setTitle("Urutkan berdasarkan")
+                .setSingleChoiceItems(sorts.toTypedArray(), state.sort) { dialog, index ->
+                    dialog.dismiss()
+                    state.sort = index
+                    results(state)
+                }.show()
+        }
+        if (query.hotel) option(R.drawable.ic_peta, if (state.map) "Daftar" else "Peta") {
+            state.map = !state.map
+            results(state)
+        }
+        addView(actions)
+        addView(space(12))
+        val list = a.column()
+        addView(list)
+        val filters = state.filters
+        loadInto(list, {
+            matchesFor(query).mapNotNull { product ->
+                filters.applyTo(ResultItem(product, ratesFor(query, product)), query)
+            }
+        }) { found ->
+            val items = when (state.sort) {
+                1 -> found.sortedBy { it.cheapest.offer.subtotal }
+                2 -> if (query.hotel) found.sortedByDescending { it.product.getDouble("sk") }
+                     else found.sortedBy { it.product.getInt("d") }
+                else -> found
+            }
+            if (items.isEmpty()) {
+                val filtered = filters != ResultFilters()
+                addView(a.label(if (filtered) "Tidak ada hasil yang cocok dengan filter."
+                    else if (query.hotel) "Kamar tidak tersedia untuk tanggal atau jumlah tamu ini."
+                    else "Tidak ada keberangkatan yang tersedia untuk pilihan ini."))
+                addView(space(12))
+                if (filtered) addView(a.button("Hapus filter") { state.filters = ResultFilters(); results(state) })
+                else addView(a.button("Ubah pencarian") { a.home() })
+            } else {
+                addView(a.label("${items.size} pilihan · ${sorts[state.sort]}", 16, true))
+                addView(a.label("Harga simulasi termasuk pajak dan biaya", 13, false, MUTED))
+                addView(space(10))
+                if (state.map) addView(mapView(items, filters))
+                for (result in items) {
+                    val item = result.product
+                    val offer = result.cheapest.offer
+                    addView(space(10))
+                    val box = a.column().apply {
+                        background = a.ripple(WHITE, 20)
+                        clipToOutline = true
+                        isFocusable = true
+                        setOnClickListener { a.push { showProduct(item, filters) } }
+                    }
+                    if (query.hotel) box.addView(image(item.getString("s"), 130))
+                    box.addView(a.column().apply {
+                        a.pad(this, 16)
+                        addView(a.label(item.displayName, 19, true))
+                        if (query.hotel) {
+                            addView(a.label(item.hotelSummary(), 14, false, MUTED))
+                            addView(space(8))
+                            addView(a.label("${result.cheapest.room?.displayName} · ${query.nights} malam · ${query.rooms} kamar", 14))
+                        } else {
+                            addView(a.label(item.getString("k") + " · " + query.ticketClass(item), 14, false, MUTED))
+                            addView(space(8))
+                            addView(a.label(item.schedule(), 18, true))
+                            addView(a.label(item.journey(), 14, false, MUTED))
+                        }
+                        addView(space(10))
+                        addView(a.label("Total " + money(offer.subtotal), 19, true, TEAL))
+                    })
+                    addView(box)
+                }
+            }
+        }
+    }
+    markPresentation(state)
+}
+
+internal fun JSONObject.hotelSummary() =
+    getString("area") + " · " + getInt("bt") + " bintang · " + String.format(indo, "%.1f", getDouble("sk")) + "/10"
+
+internal fun JSONObject.schedule() = getString("j") + " – " + getString("t") +
+    if (optInt("esok") == 1) " (+1 hari)" else ""
+
+internal fun JSONObject.journey(): String {
+    val minutes = getInt("d")
+    val transit = if (optInt("tr") == 0) "Langsung" else "${getInt("tr")} transit"
+    return "${minutes / 60} jam ${minutes % 60} menit · $transit"
+}
+
+internal fun CatalogScreens.shareProduct(product: JSONObject) {
+    val query = if (q.hotel) q.copy(hotelId = product.code) else q
+    val uri = Uri.Builder().scheme("holiday").authority("produk").appendPath(product.code)
+        .appendQueryParameter("cari", query.encode()).build()
+    val share = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, "${product.displayName} · ${q.description()}\n$uri")
+    }
+    a.startActivity(Intent.createChooser(share, "Bagikan pilihan"))
+}
+
+internal fun CatalogScreens.openProduct(uri: Uri): Boolean {
+    if (!uri.isHierarchical || uri.scheme != "holiday" || uri.authority != "produk" ||
+        uri.pathSegments.size != 1 || uri.toString().length > 4096) return false
+    val raw = uri.getQueryParameter("cari")?.takeIf { it.length <= 1200 } ?: return false
+    val query = runCatching { Search.decode(raw) }.getOrNull() ?: return false
+    if (query.kind !in setOf("Hotel", "Pesawat", "Kereta") ||
+        query.adults !in 1..9 || query.children !in 0..8 || query.babies !in 0..minOf(query.adults, 4) ||
+        query.rooms !in 1..6 || query.start > LocalDate.now().plusYears(1) ||
+        db.cities.none { it.code == query.city }) return false
+    if (query.hotel) {
+        if (query.adults < query.rooms || query.babies != 0 || query.roundTrip || query.nights > 30) return false
+    } else {
+        if (query.adults + query.children + query.babies > 9 || query.end > query.start.plusYears(1)) return false
+        if (query.kind == "Kereta" && (query.roundTrip || query.children > 0)) return false
+        val points = if (query.kind == "Pesawat") db.airports else db.stations
+        if (query.origin == query.dest || points.none { it.code == query.origin } ||
+            points.none { it.code == query.dest }) return false
+    }
+    val selected = matchesFor(query).firstOrNull { it.code == uri.lastPathSegment } ?: return false
+    q = query
+    a.home()
+    a.push { detail(selected) }
+    return true
+}
+
+private fun CatalogScreens.currentPage() =
+    a.findViewById<FrameLayout>(android.R.id.content)?.getChildAt(0)
+
+internal fun CatalogScreens.markPresentation(state: ResultState, productId: String? = null) {
+    val filters = state.filters
+    currentPage()?.tag = Bundle().apply {
+        putString("product", productId)
+        putInt("sort", state.sort)
+        putBoolean("map", state.map)
+        filters.price?.let { putLong("limit", it) }
+        putString("category", filters.category)
+        putInt("stars", filters.stars)
+        putInt("score", filters.score)
+        putBoolean("cancel", filters.cancel)
+        putStringArrayList("facilities", ArrayList(filters.amenities))
+        putString("operator", filters.operator)
+        putInt("time", filters.time)
+        putBoolean("direct", filters.direct)
+    }
+}
+
+internal fun CatalogScreens.savePresentation(out: Bundle) {
+    val page = currentPage()?.tag as? Bundle ?: return
+    out.putBundle("catalogPresentation", page)
+}
+
+internal fun CatalogScreens.restorePresentation(saved: Bundle): Boolean {
+    val page = saved.getBundle("catalogPresentation") ?: return false
+    val state = ResultState().apply {
+        sort = page.getInt("sort").coerceIn(0, 2)
+        map = page.getBoolean("map")
+        filters = ResultFilters(
+            price = page.getLong("limit").takeIf { it > 0 },
+            category = page.getString("category"), stars = page.getInt("stars"),
+            score = page.getInt("score"), cancel = page.getBoolean("cancel"),
+            amenities = page.getStringArrayList("facilities").orEmpty().toSet(),
+            operator = page.getString("operator"), time = page.getInt("time"), direct = page.getBoolean("direct")
+        )
+    }
+    val code = page.getString("product")
+    if (code == null) {
+        a.push { results(state) }
+    } else {
+        val product = matchesFor(q.copy(hotelId = "")).firstOrNull { it.code == code } ?: return false
+        a.push { showProduct(product, state.filters) }
+    }
+    return true
+}

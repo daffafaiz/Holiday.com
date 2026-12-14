@@ -1,0 +1,220 @@
+package com.holiday.travel
+
+import android.app.AlertDialog
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import org.json.JSONArray
+import org.json.JSONObject
+
+class CatalogScreens(val a:MainActivity) {
+    internal val db=Catalog(a)
+    internal var q=Search()
+    internal val calendarWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
+    fun close() { calendarWorker.shutdownNow() }
+    private val prefs get()=a.getSharedPreferences("catalog_"+(a.account.userId ?: "guest"),Context.MODE_PRIVATE)
+    private val folders get()=JSONObject(prefs.getString("saved","{}") ?: "{}")
+    private val history get()=JSONArray(prefs.getString("recent","[]") ?: "[]")
+    internal fun recentPlaces(origin: Boolean): List<String> {
+        val saved = history
+        return List(saved.length()) { Search.decode(saved.getString(it)) }
+            .filter { it.kind == q.kind }
+            .map {
+                when {
+                    it.hotel -> it.hotelId.ifEmpty { it.city }
+                    origin -> it.origin
+                    else -> it.dest
+                }
+            }
+    }
+    fun save(out:Bundle) {out.putString("query",q.encode())}
+    fun restore(state:Bundle?) {state?.getString("query")?.let { q=Search.decode(it) }}
+    fun space(n:Int):View=Space(a).apply { minimumHeight=a.dp(n); minimumWidth=a.dp(n) }
+    fun image(scene:String,height:Int)=ImageView(a).apply {
+        setImageResource(db.picture(scene)); scaleType=ImageView.ScaleType.CENTER_CROP
+        layoutParams=LinearLayout.LayoutParams(-1,a.dp(height))
+        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private fun section(title:String,sub:String?=null)=a.column().apply {
+        addView(space(22)); addView(a.label(title,21,true));sub?.let { addView(a.label(it,13,false,MUTED)) };addView(space(10))
+    }
+    private fun summary(s:Search):String = if(s.hotel) db.city(s.city).getString("n")
+        else s.origin+" → "+s.dest
+    private fun runSearch() {
+        val args=q.encode()
+        val old=history
+        val latest=JSONArray().put(args)
+        for(i in 0 until old.length()) if(old.getString(i)!=args && latest.length()<3) latest.put(old.getString(i))
+        prefs.edit().putString("recent",latest.toString()).apply()
+        val state=ResultState()
+        a.push { results(state) }
+    }
+    fun home()=a.page("","Beranda"){
+        addView(a.shellHeader { a.requireLogin { a.push { a.bookings.notifications() } } })
+        addView(space(8))
+        val hero=FrameLayout(a).apply {
+            background=a.shape(TEAL,28); clipToOutline=true
+            addView(image("kolam",188).apply { layoutParams=FrameLayout.LayoutParams(-1,-1) })
+            addView(View(a).apply {
+                background=GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                    intArrayOf(0xF20D3038.toInt(),0x99123A42.toInt(),0x0016323A))
+            },FrameLayout.LayoutParams(-1,-1))
+            addView(a.column().apply {
+                a.pad(this,20,18)
+                addView(a.label("Mau liburan ke mana?",28,true,WHITE))
+                addView(space(4))
+                addView(a.label("Hotel, pesawat, dan kereta dalam satu akun",14,false,WHITE))
+            },FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        }
+        addView(hero,-1,a.dp(188))
+        // Kartu form menumpuk sedikit di atas foto hero, seperti UI percobaan.
+        addView(searchForm(),LinearLayout.LayoutParams(-1,-2).apply { topMargin=-a.dp(28); marginStart=a.dp(8); marginEnd=a.dp(8) })
+        val next=a.account.userId?.let { a.bookings.nextOrder(it) }
+        if(next!=null){
+            addView(a.sectionHeader("Perjalanan berikutnya","Semua pesanan"){ a.openTab("Pesanan") })
+            addView(a.bookings.tripCard(next))
+        }
+        val recent=history
+        if(recent.length()>0){
+            addView(a.sectionHeader("Lanjutkan pencarian"))
+            val chips=(0 until recent.length()).map { i ->
+                val item=Search.decode(recent.getString(i))
+                val res=when(item.kind){ "Pesawat"->R.drawable.ic_pesawat; "Kereta"->R.drawable.ic_kereta; else->R.drawable.ic_jam }
+                val text=summary(item)+(if(item.hotel) " · "+shortDate(item.start)+"–"+shortDate(item.end) else " · "+shortDate(item.start))
+                a.chip(text,res){ q=item;runSearch() }
+            }
+            addView(a.chipRow(chips))
+        }
+        addView(a.sectionHeader("Destinasi populer","Lihat semua"){ a.openTab("Jelajah") })
+        addView(destinationStrip())
+        addView(a.sectionHeader("Promo"))
+        addView(promoCard())
+        addView(a.sectionHeader("Hotel pilihan di "+db.city(q.city).displayName).apply {
+            addView(a.label("Termasuk pajak",13,false,MUTED))
+        })
+        db.hotels.filter{it.getString("k")==q.city}.sortedByDescending{it.getDouble("sk")}.take(3).forEach{addView(hotelRow(it))}
+    }
+    private fun promoCard()=a.row().apply {
+        background=a.ripple(APRICOT_SOFT,20); a.pad(this,18,16); isFocusable=true
+        addView(a.column().apply {
+            addView(a.label("Liburan lebih hemat",13,true,ON_APRICOT_SOFT))
+            addView(space(4))
+            addView(a.label("Diskon 10% hingga Rp150.000",18,true))
+            addView(space(4))
+            addView(a.label("Minimum transaksi Rp500.000, selama kuota ada.",13,false,MUTED))
+        },LinearLayout.LayoutParams(0,-2,1f))
+        addView(a.label("LIBURAN10",14,true,INK).apply {
+            background=a.outlined(WHITE,APRICOT,10); a.pad(this,10,8); letterSpacing=0.04f
+        })
+        setOnClickListener {
+            AlertDialog.Builder(a).setTitle("LIBURAN10").setMessage("Masukkan kode saat checkout simulasi. Minimum transaksi Rp500.000. Potongan maksimal Rp150.000, selama kuota tersedia.").setPositiveButton("Mengerti",null).show()
+        }
+    }
+    private fun hotelRow(item:JSONObject, folder:String?=null):View {
+        val id=item.getString("id")
+        val city=db.city(item.getString("k"))
+        val card=a.hotelCard(
+            db.picture(item.getString("s")), item.displayName, item.getString("area")+" · "+city.displayName,
+            item.getDouble("sk"), item.getString("tipe"), item.getLong("h"), isSaved("h:"+id), folder,
+            onSave={ bookmark("h:"+id,item.displayName) }, onOpen={ openHotel(id) })
+        return FrameLayout(a).apply { setPadding(0,0,0,a.dp(14)); addView(card) }
+    }
+    fun openHotel(id:String):Boolean {
+        val item=db.hotels.firstOrNull{it.getString("id")==id} ?: return false
+        q=if(q.hotel) q.copy(city=item.getString("k")) else Search(city=item.getString("k"))
+        a.push { detail(item) };return true
+    }
+    private fun destinationStrip(ids:List<String> = listOf("ubd","yog","bdg","lbj","mlg","jkt","sby")):View {
+        val strip=a.row()
+        ids.forEachIndexed{ i,id->
+            val c=db.city(id)
+            val min=db.hotels.filter { it.getString("k")==id }.minOf { it.getLong("h") }
+            strip.addView(a.photoTile(db.picture(c.getString("s")),c.displayName,"Mulai "+money(min),140,176){ a.push { destination(id) } }
+                .apply { (layoutParams as LinearLayout.LayoutParams).marginStart=if(i==0) 0 else a.dp(12) })
+        }
+        return HorizontalScrollView(a).apply {isHorizontalScrollBarEnabled=false;addView(strip)}
+    }
+    fun explore()=a.page("Jelajah","Jelajah"){
+        addView(destinationStrip())
+        addView(section("Pilih destinasi","Cari penginapan berdasarkan kota."))
+        db.cities.forEach{c->
+            val id=c.getString("id")
+            val min=db.hotels.filter{it.getString("k")==id}.minOf{it.getLong("h")}
+            addView(a.line(c.getString("n"),c.getString("p")+" · mulai "+money(min)){a.push { destination(id) }})
+        }
+    }
+    private fun destination(id:String) {
+        val c=db.city(id);val n=c.getString("n")
+        a.page(n){
+            addView(image(c.getString("s"),165));addView(space(12))
+            addView(a.label(c.getString("p")+" · "+c.getString("t"),16,false,MUTED))
+            addView(a.line(if(isSaved("c:"+id)) "Kelola destinasi tersimpan" else "Simpan destinasi",n){bookmark("c:"+id,n)})
+            addView(section("Menginap di "+n,"Harga simulasi per malam, termasuk pajak."))
+            db.hotels.filter{it.getString("k")==id}.forEach{addView(hotelRow(it))}
+            addView(space(12));addView(a.button("Cari hotel di "+n){q=Search(city=id);runSearch()})
+        }
+    }
+    fun isSaved(key:String)=folders.has(key)
+    fun bookmark(key:String,title:String) = a.requireLogin {
+        val current=folders
+        val names=mutableListOf("Favorit")
+        current.keys().forEach{ val f=current.getString(it);if(f !in names)names.add(f) }
+        val choices=names+"Buat daftar baru"+(if(current.has(key))listOf("Hapus dari tersimpan") else emptyList())
+        fun write(folder:String?) {
+            if(folder==null)current.remove(key) else current.put(key,folder)
+            prefs.edit().putString("saved",current.toString()).apply()
+            Toast.makeText(a,if(folder==null) "Dihapus dari tersimpan" else "Disimpan di "+folder,Toast.LENGTH_SHORT).show()
+            a.refresh()
+        }
+        AlertDialog.Builder(a).setTitle(title).setItems(choices.toTypedArray()){_,i->
+            when(i){in names.indices->write(names[i]);names.size->{
+                val input=EditText(a).apply {hint="Nama daftar";isSingleLine=true;maxLines=1}
+                AlertDialog.Builder(a).setTitle("Buat daftar").setView(input).setNegativeButton("Batal",null)
+                    .setPositiveButton("Simpan"){_,_->input.text.toString().trim().take(60).takeIf{it.isNotEmpty()}?.let(::write)}.show()
+            };else->write(null)}
+        }.show()
+    }
+    private var savedFilter:String?=null
+    fun saved()=a.page("","Tersimpan"){
+        addView(a.shellHeader { a.push { a.bookings.notifications() } })
+        val data=folders
+        addView(a.row().apply {
+            setPadding(0,a.dp(16),0,a.dp(12))
+            addView(a.label("Tersimpan",28,true),LinearLayout.LayoutParams(0,-2,1f))
+        })
+        if(data.length()==0){
+            addView(a.card().apply {
+                addView(a.icon(R.drawable.ic_hati,PRIMARY_DARK),a.dp(32),a.dp(32))
+                addView(space(12))
+                addView(a.label("Belum ada yang disimpan",18,true))
+                addView(space(6))
+                addView(a.label("Ketuk ikon hati di hotel atau destinasi. Pilihanmu akan terkumpul di sini, dikelompokkan per daftar.",15,false,MUTED))
+                addView(space(16))
+                addView(a.button("Jelajahi destinasi"){a.openTab("Jelajah")})
+            })
+            return@page
+        }
+        val keys=data.keys().asSequence().toList()
+        val names=keys.map{data.getString(it)}.distinct()
+        if(savedFilter !in names) savedFilter=null
+        val chips=listOf(a.chip("Semua ("+keys.size+")",active=savedFilter==null){ savedFilter=null;a.refresh() })+
+            names.map{n->a.chip(n,active=savedFilter==n){ savedFilter=n;a.refresh() }}
+        addView(a.chipRow(chips))
+        val shown=keys.filter{savedFilter==null || data.getString(it)==savedFilter}
+        val cities=shown.filter{it.startsWith("c:")}.map{it.substringAfter(':')}.filter{id->db.cities.any{it.getString("id")==id}}
+        val hotels=shown.filter{it.startsWith("h:")}.mapNotNull{k->db.hotels.find{it.getString("id")==k.substringAfter(':')}?.let{it to data.getString(k)}}
+        if(cities.isNotEmpty()){
+            addView(a.sectionHeader("Destinasi favorit"))
+            addView(destinationStrip(cities))
+        }
+        if(hotels.isNotEmpty()){
+            addView(a.sectionHeader("Hotel tersimpan").apply { addView(a.label("Termasuk pajak",13,false,MUTED)) })
+            hotels.forEach{(h,folder)->addView(hotelRow(h,folder))}
+        }
+    }
+    internal fun submit()=runSearch()
+}

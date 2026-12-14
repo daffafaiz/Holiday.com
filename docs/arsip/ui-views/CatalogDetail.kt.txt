@@ -1,0 +1,267 @@
+package com.holiday.travel
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONObject
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private fun CatalogScreens.heading(text: String) = a.label(text, 19, true).apply {
+    setPadding(0, a.dp(20), 0, a.dp(8))
+}
+
+private fun CatalogScreens.action(text: String, onClick: () -> Unit) = a.label(text, 15, true, TEAL).apply {
+    background = a.ripple(AQUA)
+    gravity = Gravity.CENTER
+    minimumHeight = a.dp(48)
+    isFocusable = true
+    a.pad(this, 8)
+    setOnClickListener { onClick() }
+}
+
+private fun CatalogScreens.reserve(rate: Rate) {
+    val offer = rate.offer
+    a.requireLogin {
+        if (a.bookings.available(offer) < offer.quantity) {
+            a.page("Pilihan sudah habis") {
+                addView(a.label("Ketersediaan berubah. Pilih tanggal atau jumlah lain."))
+                addView(a.button("Ubah pencarian") { a.home() })
+            }
+        } else a.push { a.bookings.checkout(offer) }
+    }
+}
+
+private fun BookingOffer.policy(): String {
+    if (!freeCancellation) return "Biaya batal 100% dari total pembayaran."
+    if (!canCancelNow()) return "Biaya batal 25% dari total pembayaran."
+    val cutoff = Instant.ofEpochMilli(cancelDeadline).atZone(ZoneId.of(zoneId))
+    val date = cutoff.format(DateTimeFormatter.ofPattern("d MMM yyyy, HH.mm", indo))
+    val zone = if (zoneId == "Asia/Makassar") "WITA" else "WIB"
+    return "Batal gratis sebelum $date $zone. Setelah itu biaya batal 25%."
+}
+
+internal fun CatalogScreens.detail(item: JSONObject) = showProduct(item, ResultFilters())
+
+internal fun CatalogScreens.showProduct(item: JSONObject, filters: ResultFilters) {
+    val query = q
+    a.page(if (query.hotel) "Detail penginapan" else "Detail " + query.kind.lowercase()) {
+        if (query.hotel) {
+            addView(image(item.getString("s"), 186).apply {
+                background = a.shape(WHITE, 20)
+                clipToOutline = true
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                contentDescription = "Lihat galeri " + item.displayName
+                isFocusable = true
+                setOnClickListener { a.push { gallery(item) } }
+            })
+            addView(space(12))
+        }
+        addView(a.label(item.displayName, 24, true))
+        addView(a.label(if (query.hotel) item.hotelSummary() else item.getString("k") + " · " + query.ticketClass(item), 15, false, MUTED))
+        addView(space(10))
+        addView(a.row().apply {
+            if (query.hotel) {
+                val key = "h:" + item.code
+                val title = if (isSaved(key)) "Tersimpan" else "Simpan"
+                addView(action(title) { bookmark(key, item.displayName) }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(space(8))
+            }
+            addView(action("Bagikan") { shareProduct(item) }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        addView(space(12))
+        addView(a.label(query.description(), 16, true))
+        addView(a.label("Simulasi · Harga termasuk pajak dan biaya", 13, false, MUTED))
+        val contents = a.column()
+        addView(contents)
+        loadInto(contents, {
+            val rates = ratesFor(query, item)
+            val matching = filters.applyTo(ResultItem(item, rates), query)
+            matching?.rates.orEmpty()
+        }) { choices ->
+            if (choices.isEmpty()) {
+                addView(heading("Pilihan tidak tersedia"))
+                addView(a.line("Ubah pencarian", "Coba tanggal atau jumlah lain") { a.home() })
+            } else if (query.hotel) {
+                addView(heading("Pilih kamar"))
+                for (rate in choices) {
+                    addView(roomPanel(rate))
+                    addView(space(12))
+                }
+            } else {
+                addView(ticketPanel(item, choices.first()))
+            }
+        }
+        if (query.hotel) {
+            addView(heading("Fasilitas dan aturan"))
+            addView(a.label(item.amenities.mapNotNull { facilities[it] }.joinToString(" · ")))
+            addView(a.line("Check-in mulai 14.00", "Check-out paling lambat 12.00 waktu setempat. Tunjukkan identitas tamu utama saat datang."))
+            addView(a.line("Galeri penginapan", "Kamar, area bersama, dan sekitar") { a.push { gallery(item) } })
+            addView(a.line("Lokasi", item.getString("area") + ", " + db.city(item.getString("k")).displayName) {
+                a.push {
+                    a.page("Lokasi penginapan") {
+                        addView(a.label(item.displayName, 18, true))
+                        addView(a.label(item.getString("area") + ", " + db.city(item.getString("k")).displayName))
+                        addView(space(12))
+                        addView(locationMap(listOf(item to null)))
+                    }
+                }
+            })
+            addView(a.line("Ulasan tamu", item.getInt("ul").toString() + " ulasan dalam katalog contoh") {
+                a.push { reviews(item) }
+            })
+        }
+    }
+    markPresentation(ResultState().also { it.filters = filters }, item.code)
+}
+
+private fun CatalogScreens.roomPanel(rate: Rate) = a.card().apply {
+    val room = requireNotNull(rate.room)
+    val offer = rate.offer
+    addView(a.label(room.displayName, 19, true))
+    addView(a.label(room.getString("kasur") + " · Maks. " + room.getInt("max") + " tamu per kamar", 14, false, MUTED))
+    addView(a.label(if (room.getBoolean("sarapan")) "Termasuk sarapan" else "Tanpa sarapan", 14))
+    addView(space(6))
+    addView(a.label(offer.policy(), 14, false, MUTED))
+    addView(space(10))
+    addView(a.label("${money(offer.unitPrice)} × ${offer.quantity} kamar × ${offer.units} malam", 14))
+    addView(a.label("Total " + money(offer.subtotal), 19, true, TEAL))
+    addView(a.label("Tersedia ${rate.left} kamar untuk tanggal ini", 13, false, MUTED))
+    addView(space(12))
+    addView(action("Pesan " + room.displayName) { reserve(rate) })
+}
+
+private fun CatalogScreens.ticketPanel(ticket: JSONObject, rate: Rate) = a.column().apply {
+    val offer = rate.offer
+    val places = if (q.kind == "Pesawat") db.airports else db.stations
+    fun leg(from: String, to: String, date: String) {
+        val origin = places.first { it.code == from }
+        val dest = places.first { it.code == to }
+        addView(heading(date + " · " + origin.displayName + " ke " + dest.displayName))
+        addView(a.card().apply {
+            addView(a.label(ticket.schedule(), 21, true, TEAL))
+            addView(a.label(ticket.journey(), 14, false, MUTED))
+            addView(space(10))
+            addView(a.label("Dari ${origin.getString("b")} ($from)"))
+            addView(a.label("Ke ${dest.getString("b")} ($to)"))
+        })
+    }
+    leg(q.origin, q.dest, shortDate(q.start))
+    if (q.roundTrip) leg(q.dest, q.origin, shortDate(q.end))
+    addView(heading("Ketentuan tiket"))
+    addView(a.label(if (q.kind == "Pesawat") "Bagasi 20 kg dan kabin 7 kg." else "Bagasi 20 kg."))
+    if (q.babies > 0) addView(a.label("Bayi ikut tanpa kursi tambahan dan tanpa biaya."))
+    addView(a.label(offer.policy()))
+    addView(a.label("Untuk mengubah jadwal, buka Bantuan dari detail pesanan."))
+    addView(heading("Rincian harga"))
+    addView(a.label("${money(offer.unitPrice)} × ${offer.quantity} kursi × ${offer.units} arah", 15))
+    addView(a.label("Total " + money(offer.subtotal), 22, true, TEAL))
+    addView(a.label("Tersedia ${rate.left} kursi", 14, false, MUTED))
+    addView(space(16))
+    addView(a.button("Pesan tiket") { reserve(rate) })
+}
+
+private fun CatalogScreens.gallery(item: JSONObject) {
+    val scenes = listOf(
+        item.getString("s") to "Tampak luar", "kamar" to "Kamar",
+        "kolam" to "Area bersama", "resto" to "Ruang makan",
+        db.city(item.getString("k")).getString("s") to "Sekitar penginapan"
+    )
+    a.page("Galeri") {
+        addView(a.label("Ilustrasi " + item.displayName, 17, true))
+        scenes.forEach { (scene, name) ->
+            addView(space(16))
+            addView(image(scene, 200))
+            addView(a.label(name, 15, false, MUTED))
+        }
+    }
+}
+
+private fun CatalogScreens.reviews(item: JSONObject) {
+    a.page("Ulasan tamu") {
+        addView(a.label(item.displayName, 20, true))
+        val local = a.column()
+        addView(local)
+        loadInto(local, { a.bookings.productReviews(item.code) }) { reviews ->
+            if (reviews.isNotEmpty()) {
+                addView(heading("Dari pesanan yang selesai"))
+                reviews.forEach { (score, body) -> addView(a.line("$score/10", body)) }
+            }
+        }
+        addView(heading("Contoh ulasan dari katalog"))
+        db.reviews.forEach { review ->
+            addView(a.line(review.displayName + " · " + String.format(indo, "%.1f", review.getDouble("sk")) + "/10", review.getString("x")))
+        }
+    }
+}
+
+internal fun CatalogScreens.mapView(items: List<ResultItem>, filters: ResultFilters): View =
+    locationMap(items.map { it.product to it.cheapest.offer.subtotal }, filters)
+
+private fun CatalogScreens.locationMap(
+    points: List<Pair<JSONObject, Long?>>, filters: ResultFilters = ResultFilters()
+) = a.column().apply {
+    addView(a.label("Denah ilustrasi · ${db.city(q.city).displayName}", 14, false, MUTED))
+    val map = object : FrameLayout(a) {
+        private val roads = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = a.dp(8).toFloat()
+        }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val road = Path().apply {
+                moveTo(0f, .75f*h)
+                cubicTo(.40f*w, .25f*h, .50f*w, .70f*h, w, .19f*h)
+                moveTo(.28f*w, 0f)
+                lineTo(.68f*w, h)
+                moveTo(0f, .15f*h)
+                lineTo(w, .68f*h)
+            }
+            canvas.drawPath(road, roads)
+        }
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            val ordered = points.indices.sortedBy { points[it].first.getInt("y") }
+            var floor = 0
+            for ((index, i) in ordered.withIndex()) {
+                val view = getChildAt(i)
+                val hotel = points[i].first
+                val x = ((width - view.measuredWidth) * hotel.getInt("x") / 100).coerceAtLeast(0)
+                val target = (height - view.measuredHeight) * hotel.getInt("y") / 100
+                val remaining = ordered.drop(index).sumOf { getChildAt(it).measuredHeight + a.dp(4) }
+                val y = minOf(target, height - remaining).coerceAtLeast(floor)
+                view.layout(x, y, x + view.measuredWidth, y + view.measuredHeight)
+                floor = y + view.measuredHeight + a.dp(4)
+            }
+        }
+    }.apply {
+        setWillNotDraw(false)
+        background = a.shape(Color.rgb(211, 233, 222), 18)
+        clipToOutline = true
+    }
+    points.forEach { (hotel, price) ->
+        val pin: TextView = a.label(price?.let(::money) ?: hotel.getString("area"), 14, true, WHITE).apply {
+            background = a.ripple(TEAL, 14)
+            minimumHeight = a.dp(48)
+            gravity = Gravity.CENTER
+            a.pad(this, 12, 6)
+            contentDescription = hotel.displayName + ", " + text
+            if (price != null) {
+                isFocusable = true
+                setOnClickListener { a.push { showProduct(hotel, filters) } }
+            }
+        }
+        map.addView(pin, FrameLayout.LayoutParams(-2, -2))
+    }
+    val minHeight = (points.size * 62 * a.resources.configuration.fontScale).toInt()
+    addView(map, -1, a.dp(maxOf(260, minHeight)))
+}
