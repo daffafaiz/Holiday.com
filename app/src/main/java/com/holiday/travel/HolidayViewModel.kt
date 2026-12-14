@@ -20,19 +20,14 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.util.UUID
 
-internal enum class OtpPurpose { Login, ChangeEmail }
+internal enum class OtpPurpose { Login, SignUp, ChangeEmail }
 
-internal class OtpChallenge(val email: String, val code: String, val issuedAt: Long, val purpose: OtpPurpose) {
-    var attempts = 5
-}
+internal data class PendingOtp(val email: String, val issuedAt: Long, val purpose: OtpPurpose)
 
-internal sealed interface OtpResult {
-    data object SignedIn : OtpResult
-    data object NeedProfile : OtpResult
-    data object EmailChanged : OtpResult
-    data class Wrong(val left: Int) : OtpResult
-    data object Expired : OtpResult
-    data object Locked : OtpResult
+internal sealed interface OtpOutcome {
+    data object SignedIn : OtpOutcome
+    data object NeedProfile : OtpOutcome
+    data object EmailChanged : OtpOutcome
 }
 
 /** Status muat data untuk layar yang membaca database di thread IO (P11). */
@@ -117,10 +112,11 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---------- Akun dan OTP ----------
-    var otp: OtpChallenge? = null
+    // ---------- Akun & Supabase Auth ----------
+    var pendingOtp by mutableStateOf<PendingOtp?>(null)
         private set
-    /** Rute yang dibuka setelah masuk, misalnya data pemesan. */
+    private var supabaseSession: SupabaseSession? = account.loadSupabaseSession()
+    /** Rute yang dibuka setelah masuk (untuk Protected Routes), misalnya data pemesan / pesanan / ubah profil. */
     var afterLogin: String? = null
 
     val onboarded get() = account.onboarded
@@ -135,24 +131,176 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
 
     fun validEmail(value: String) = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]{2,}$").matches(value.trim())
 
-    fun issueOtp(email: String, purpose: OtpPurpose): OtpChallenge {
-        val code = (100000 + random.nextInt(900000)).toString()
-        return OtpChallenge(email.trim().lowercase(), code, System.currentTimeMillis(), purpose).also { otp = it }
+    /** Pastikan JWT sesi Supabase masih valid (refresh otomatis bila hampir kedaluwarsa). */
+    private suspend fun validAccessToken(): String? {
+        val current = supabaseSession ?: account.loadSupabaseSession() ?: return null
+        supabaseSession = current
+        if (!current.isExpiringSoon()) return current.accessToken
+        val refreshed = SupabaseClient.refreshSession(current.refreshToken).getOrNull()
+        if (refreshed != null) {
+            supabaseSession = refreshed
+            account.saveSupabaseSession(refreshed)
+            return refreshed.accessToken
+        }
+        return null
     }
 
-    fun verifyOtp(input: String): OtpResult {
-        val c = otp ?: return OtpResult.Expired
-        if (System.currentTimeMillis() - c.issuedAt >= 300_000) return OtpResult.Expired
-        if (c.attempts <= 0) return OtpResult.Locked
-        if (input != c.code) {
-            c.attempts--
-            return if (c.attempts == 0) OtpResult.Locked else OtpResult.Wrong(c.attempts)
+    /** Dipanggil saat Splash: validasi & segarkan sesi Supabase persisten sebelum membuka halaman. */
+    suspend fun restoreSession(): Boolean = withContext(Dispatchers.IO) {
+        val stored = supabaseSession ?: account.loadSupabaseSession()
+        if (stored == null) {
+            // Pastikan tidak ada sesi lokal yatim bila tidak memakai sesi Supabase yang sah
+            withContext(Dispatchers.Main) { refreshProfile() }
+            return@withContext profile != null
         }
-        otp = null
-        return when {
-            c.purpose == OtpPurpose.ChangeEmail -> { account.updateEmail(c.email); refreshProfile(); OtpResult.EmailChanged }
-            account.find(c.email) != null -> { account.signIn(c.email); refreshProfile(); OtpResult.SignedIn }
-            else -> { pendingEmail = c.email; OtpResult.NeedProfile }
+        supabaseSession = stored
+        val active = if (stored.isExpiringSoon()) {
+            SupabaseClient.refreshSession(stored.refreshToken).getOrElse {
+                // Bila refresh gagal karena token dicabut/tidak valid, bersihkan sesi agar protected route aman
+                val msg = it.message.orEmpty().lowercase()
+                if ("invalid" in msg || "expired" in msg || "revoked" in msg || "400" in msg) {
+                    account.logout()
+                    supabaseSession = null
+                    withContext(Dispatchers.Main) { refreshProfile() }
+                    return@withContext false
+                }
+                stored
+            }
+        } else {
+            stored
+        }
+        supabaseSession = active
+        account.saveSupabaseSession(active)
+        applyRemoteSession(active)
+        true
+    }
+
+    private suspend fun applyRemoteSession(session: SupabaseSession) {
+        supabaseSession = session
+        account.saveSupabaseSession(session)
+        val cloud = SupabaseClient.fetchProfile(session.accessToken, session.user.id)
+        val mergedName = cloud?.fullName?.ifBlank { null }
+            ?: session.user.fullName.ifBlank { null }
+            ?: ""
+        val mergedPhone = cloud?.phone?.ifBlank { null }
+            ?: session.user.phone.ifBlank { null }
+            ?: ""
+        val mergedAvatar = cloud?.avatarUrl?.ifBlank { null }
+            ?: session.user.avatarUrl.ifBlank { null }
+            ?: ""
+        account.syncSupabaseUser(
+            remoteId = session.user.id,
+            verifiedEmail = session.user.email,
+            fullName = mergedName,
+            phone = mergedPhone,
+            avatarPath = mergedAvatar
+        )
+        withContext(Dispatchers.Main) { refreshProfile() }
+    }
+
+    suspend fun signInWithPassword(email: String, password: String): Result<Unit> =
+        SupabaseClient.signInWithPassword(email, password).map { session ->
+            applyRemoteSession(session)
+        }
+
+    /** Daftar akun baru di Supabase Auth. Return true jika langsung masuk, false jika butuh verifikasi OTP email. */
+    suspend fun signUpWithPassword(email: String, password: String, fullName: String, phone: String): Result<Boolean> =
+        SupabaseClient.signUpWithPassword(email, password, fullName, phone).map { outcome ->
+            when (outcome) {
+                is SignUpOutcome.SignedIn -> {
+                    applyRemoteSession(outcome.session)
+                    SupabaseClient.upsertProfile(
+                        outcome.session.accessToken,
+                        outcome.session.user.id,
+                        outcome.session.user.email,
+                        fullName,
+                        phone
+                    )
+                    true
+                }
+                is SignUpOutcome.NeedsVerification -> {
+                    pendingOtp = PendingOtp(outcome.email, System.currentTimeMillis(), OtpPurpose.SignUp)
+                    false
+                }
+            }
+        }
+
+    /** Kirim kode OTP email asli lewat Supabase Auth (Login / Daftar / Ganti Email). */
+    suspend fun sendSupabaseOtp(email: String, purpose: OtpPurpose): Result<Unit> {
+        val clean = email.trim().lowercase()
+        val res = when (purpose) {
+            OtpPurpose.ChangeEmail -> {
+                val jwt = validAccessToken()
+                    ?: return Result.failure(IllegalStateException("Sesi login habis. Masuk ulang dulu."))
+                SupabaseClient.requestEmailChange(jwt, clean)
+            }
+            OtpPurpose.Login, OtpPurpose.SignUp -> SupabaseClient.sendEmailOtp(clean)
+        }
+        return res.onSuccess {
+            pendingOtp = PendingOtp(clean, System.currentTimeMillis(), purpose)
+        }
+    }
+
+    /** Verifikasi 6 digit OTP asli dari Supabase Auth. */
+    suspend fun verifySupabaseOtp(code: String): Result<OtpOutcome> {
+        val challenge = pendingOtp ?: return Result.failure(IllegalStateException("Sesi OTP tidak ditemukan. Minta kode baru."))
+        val res = when (challenge.purpose) {
+            OtpPurpose.ChangeEmail -> SupabaseClient.verifyEmailChangeOtp(challenge.email, code)
+            OtpPurpose.SignUp -> SupabaseClient.verifyEmailOtp(challenge.email, code, isSignUpConfirmation = true)
+            OtpPurpose.Login -> SupabaseClient.verifyEmailOtp(challenge.email, code, isSignUpConfirmation = false)
+        }
+        return res.map { session ->
+            pendingOtp = null
+            applyRemoteSession(session)
+            when (challenge.purpose) {
+                OtpPurpose.ChangeEmail -> {
+                    profile?.let { p ->
+                        SupabaseClient.upsertProfile(session.accessToken, session.user.id, session.user.email, p.name, p.phone, p.avatar)
+                    }
+                    OtpOutcome.EmailChanged
+                }
+                OtpPurpose.Login, OtpPurpose.SignUp -> {
+                    val p = profile
+                    val needsProfile = p == null || p.name.isBlank() || p.name == session.user.email.substringBefore('@') || p.phone.isBlank()
+                    if (needsProfile) {
+                        pendingEmail = session.user.email
+                        OtpOutcome.NeedProfile
+                    } else {
+                        OtpOutcome.SignedIn
+                    }
+                }
+            }
+        }
+    }
+
+    /** Mulai OAuth PKCE (Google / Apple). Mengecek status provider di Supabase secara langsung terlebih dahulu. */
+    suspend fun prepareOAuthUrl(provider: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val enabled = SupabaseClient.isProviderEnabled(provider)
+            if (!enabled) {
+                val label = provider.replaceFirstChar { it.uppercase() }
+                error("Login $label belum diaktifkan di Dashboard Supabase. Buka Authentication → Providers → $label lalu tambahkan Redirect URL: ${SupabaseClient.REDIRECT_URI}")
+            }
+            val (url, verifier) = SupabaseClient.createPkceOAuthRequest(provider)
+            account.savePkceVerifier(verifier)
+            url
+        }
+    }
+
+    /** Tangani deep link callback `holiday://auth-callback` dari Google / Apple OAuth PKCE. */
+    suspend fun handleAuthCallback(uri: android.net.Uri): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val errDesc = uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error")
+            if (!errDesc.isNullOrBlank()) error(errDesc)
+            val code = uri.getQueryParameter("code")
+            val session = if (!code.isNullOrBlank()) {
+                val verifier = account.consumePkceVerifier()
+                    ?: error("Sesi verifikasi PKCE kedaluwarsa. Coba masuk ulang.")
+                SupabaseClient.exchangePkceCode(code, verifier).getOrThrow()
+            } else {
+                SupabaseClient.parseImplicitCallback(uri).getOrThrow()
+            }
+            applyRemoteSession(session)
         }
     }
 
@@ -160,27 +308,74 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     fun completeProfile(name: String, phone: String) {
-        account.signIn(pendingEmail, name.trim(), phone.trim())
+        val cleanName = name.trim()
+        val cleanPhone = phone.trim()
+        if (profile != null) {
+            account.updateProfile(cleanName, cleanPhone)
+        } else {
+            account.signIn(pendingEmail, cleanName, cleanPhone)
+        }
         refreshProfile()
+        syncProfileToCloudAsync(cleanName, cleanPhone)
     }
 
-    fun updateProfile(name: String, phone: String) { account.updateProfile(name.trim(), phone.trim()); refreshProfile() }
+    fun updateProfile(name: String, phone: String) {
+        val cleanName = name.trim()
+        val cleanPhone = phone.trim()
+        account.updateProfile(cleanName, cleanPhone)
+        refreshProfile()
+        syncProfileToCloudAsync(cleanName, cleanPhone)
+    }
+
+    private fun syncProfileToCloudAsync(fullName: String, phone: String, avatarUrl: String = "") {
+        val p = profile ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val jwt = validAccessToken() ?: return@launch
+            SupabaseClient.updateAuthUserMetadata(jwt, fullName, phone)
+            SupabaseClient.upsertProfile(jwt, p.id, p.email, fullName, phone, avatarUrl)
+        }
+    }
 
     fun updateAvatar(path: String) {
         val old = profile?.avatar.orEmpty()
+        val currentProfile = profile
         account.setAvatar(path)
         com.holiday.travel.ui.components.PhotoCache.evictFile(old)
         if (path.isNotBlank()) com.holiday.travel.ui.components.PhotoCache.evictFile(path)
         refreshProfile()
+        // Unggah foto profil ke Supabase Storage bucket `avatars` bila online
+        if (currentProfile != null && path.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val jwt = validAccessToken() ?: return@launch
+                val bytes = runCatching { java.io.File(path).readBytes() }.getOrNull() ?: return@launch
+                SupabaseClient.uploadAvatar(jwt, currentProfile.id, bytes).onSuccess { publicUrl ->
+                    SupabaseClient.upsertProfile(jwt, currentProfile.id, currentProfile.email, currentProfile.name, currentProfile.phone, publicUrl)
+                }
+            }
+        }
     }
 
-    fun logout() { account.logout(); draft = null; refreshProfile() }
+    fun logout() {
+        val token = supabaseSession?.accessToken
+        supabaseSession = null
+        account.logout()
+        draft = null
+        refreshProfile()
+        if (!token.isNullOrBlank()) {
+            viewModelScope.launch(Dispatchers.IO) { SupabaseClient.signOut(token) }
+        }
+    }
 
     fun deleteAccount() {
+        val token = supabaseSession?.accessToken
+        supabaseSession = null
         owner?.let { bookings.anonymize(it) }
         account.delete()
         draft = null
         refreshProfile()
+        if (!token.isNullOrBlank()) {
+            viewModelScope.launch(Dispatchers.IO) { SupabaseClient.signOut(token) }
+        }
     }
 
     fun preference(key: String) = account.preference(key)
@@ -389,14 +584,31 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pay(id: String): Boolean {
         val ok = bookings.pay(requireNotNull(owner), id)
-        if (ok) { touch(); announce(id, "Voucher sudah terbit") }
+        if (ok) {
+            touch()
+            announce(id, "Voucher sudah terbit")
+            syncOrderToCloudAsync(id)
+        }
         return ok
     }
 
     fun payAtHotel(id: String): Boolean {
         val ok = bookings.payAtHotel(requireNotNull(owner), id)
-        if (ok) { touch(); announce(id, "Pesanan tunai diajukan") }
+        if (ok) {
+            touch()
+            announce(id, "Pesanan tunai diajukan")
+            syncOrderToCloudAsync(id)
+        }
         return ok
+    }
+
+    private fun syncOrderToCloudAsync(orderId: String) {
+        val uid = owner ?: return
+        val o = order(orderId) ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val jwt = validAccessToken() ?: return@launch
+            SupabaseClient.syncOrder(jwt, uid, o)
+        }
     }
 
     private fun announce(id: String, title: String) {

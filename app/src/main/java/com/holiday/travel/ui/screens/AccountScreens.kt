@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -94,6 +95,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // ---------- HL-17 Tersimpan ----------
@@ -219,12 +221,14 @@ private fun saveSquareAvatarUri(context: Context, uri: Uri): String {
 internal fun EditProfileScreen(vm: HolidayViewModel, nav: NavController) {
     val context = LocalContext.current
     val notice = rememberNotice()
+    val scope = rememberCoroutineScope()
     val p = vm.profile ?: run { nav.popBackStack(); return }
     var name by rememberSaveable { mutableStateOf(p.name) }
     var email by rememberSaveable { mutableStateOf(p.email) }
     var phone by rememberSaveable { mutableStateOf(p.phone) }
     var errors by remember { mutableStateOf(mapOf<String, String>()) }
     var showPhotoSheet by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
 
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -250,9 +254,19 @@ internal fun EditProfileScreen(vm: HolidayViewModel, nav: NavController) {
             }
             if (errors.isNotEmpty()) return@HolidayButton
             vm.updateProfile(name, phone)
-            if (changedEmail) { vm.issueOtp(email, OtpPurpose.ChangeEmail); nav.navigate(Route.Otp) }
-            else { notice("Profil tersimpan"); nav.popBackStack() }
-        })
+            if (changedEmail) {
+                saving = true
+                scope.launch {
+                    vm.sendSupabaseOtp(email, OtpPurpose.ChangeEmail)
+                        .onSuccess { notice("Kode verifikasi dikirim ke $email"); nav.navigate(Route.Otp) }
+                        .onFailure { notice(it.message ?: "Gagal mengirim kode perubahan email.") }
+                    saving = false
+                }
+            } else {
+                notice("Profil tersimpan")
+                nav.popBackStack()
+            }
+        }, busy = saving)
     }) {
         // Kartu foto profil interaktif dengan tombol edit & sinkron langsung ke Beranda + Akun
         Row(

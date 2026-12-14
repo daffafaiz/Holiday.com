@@ -1,5 +1,6 @@
 package com.holiday.travel.ui
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -86,15 +87,25 @@ import com.holiday.travel.ui.screens.SuccessScreen
 import com.holiday.travel.ui.screens.TimeoutScreen
 import com.holiday.travel.ui.screens.TravelersScreen
 import com.holiday.travel.ui.screens.VoucherScreen
+import com.holiday.travel.ui.screens.afterSignIn
 import com.holiday.travel.ui.screens.openTab
 import com.holiday.travel.ui.theme.HolidayColors
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 
-/** Akar aplikasi: 5 tab utama dipertahankan hangat di memori agar perpindahan menu Liquid Glass 100% instan. */
+/**
+ * Akar aplikasi:
+ * - Menangani callback OAuth PKCE Supabase (`holiday://auth-callback`)
+ * - Menjaga seluruh rute terproteksi lewat guard `RequireAuth`
+ * - Mempertahankan 5 tab utama hangat di memori untuk Liquid Glass bottom nav 60/120fps
+ */
 @Composable
-internal fun HolidayApp(vm: HolidayViewModel = viewModel()) {
+internal fun HolidayApp(
+    vm: HolidayViewModel = viewModel(),
+    authCallback: Uri? = null,
+    onAuthCallbackConsumed: () -> Unit = {}
+) {
     val nav = rememberNavController()
     val snack = remember { SnackbarHostState() }
     val entry by nav.currentBackStackEntryAsState()
@@ -107,6 +118,20 @@ internal fun HolidayApp(vm: HolidayViewModel = viewModel()) {
     val still = vm.motionReduced
     val haze = remember { HazeState() }
     val pushEase = remember { tween<IntOffset>(210, easing = FastOutSlowInEasing) }
+
+    // Tangani callback OAuth Google/Apple Supabase (`holiday://auth-callback?code=...`)
+    LaunchedEffect(authCallback) {
+        val uri = authCallback ?: return@LaunchedEffect
+        onAuthCallbackConsumed()
+        vm.handleAuthCallback(uri)
+            .onSuccess {
+                snack.showSnackbar("Berhasil masuk ke akun Holiday.com")
+                nav.afterSignIn(vm)
+            }
+            .onFailure {
+                snack.showSnackbar(it.message ?: "Login OAuth gagal. Coba lagi.")
+            }
+    }
 
     CompositionLocalProvider(
         LocalSnackbar provides snack,
@@ -138,6 +163,7 @@ internal fun HolidayApp(vm: HolidayViewModel = viewModel()) {
                             if (still) ExitTransition.None else slideOutHorizontally(pushEase) { it / 5 } + fadeOut(tween(130))
                         },
                     ) {
+                        // ---------- Rute Publik ----------
                         composable(Route.Splash) { SplashScreen(vm, nav) }
                         composable(Route.Onboarding) { OnboardingScreen(vm, nav) }
                         composable(Route.Login) { LoginScreen(vm, nav) }
@@ -150,28 +176,71 @@ internal fun HolidayApp(vm: HolidayViewModel = viewModel()) {
                         composable("hotel/{id}", deepLinks = listOf(navDeepLink { uriPattern = "holiday://hotel/{id}" })) {
                             DetailScreen(vm, nav, it.arguments?.getString("id").orEmpty())
                         }
-                        composable(Route.Booker) { BookerScreen(vm, nav) }
-                        composable(Route.PriceChanged) { PriceChangedScreen(vm, nav) }
-                        composable(Route.Timeout) { TimeoutScreen(vm, nav) }
-                        composable("bayar/{id}") { PaymentScreen(vm, nav, it.arguments?.getString("id").orEmpty()) }
-                        composable("instruksi/{id}") { InstructionScreen(vm, nav, it.arguments?.getString("id").orEmpty()) }
-                        composable("sukses/{id}") { SuccessScreen(vm, nav, it.arguments?.getString("id").orEmpty()) }
-                        composable("voucher/{id}") { VoucherScreen(vm, nav, it.arguments?.getString("id").orEmpty()) }
-                        composable("order/{id}") { OrderDetailScreen(vm, nav, it.arguments?.getString("id").orEmpty()) }
-                        composable("batal/{id}") { CancelScreen(vm, nav, it.arguments?.getString("id").orEmpty()) }
-                        composable("ulasan/{id}") { ReviewScreen(vm, nav, it.arguments?.getString("id").orEmpty()) }
-                        composable("ulasan-saya") { MyReviewsScreen(vm, nav) }
-                        composable(Route.Notifications) { NotificationsScreen(vm, nav) }
-                        composable(Route.EditProfile) { EditProfileScreen(vm, nav) }
-                        composable(Route.Travelers) { TravelersScreen(vm, nav) }
-                        composable(Route.Settings) { SettingsScreen(vm, nav) }
-                        composable(Route.Security) { SecurityScreen(vm, nav) }
-                        composable(Route.Logout) { LogoutScreen(vm, nav) }
                         composable(
                             "bantuan?order={order}",
                             arguments = listOf(navArgument("order") { type = NavType.StringType; defaultValue = "" })
                         ) {
                             HelpScreen(vm, nav, it.arguments?.getString("order").orEmpty())
+                        }
+
+                        // ---------- Rute Terproteksi (Wajib Supabase Auth) ----------
+                        composable(Route.Booker) {
+                            RequireAuth(vm, nav, Route.Booker) { BookerScreen(vm, nav) }
+                        }
+                        composable(Route.PriceChanged) {
+                            RequireAuth(vm, nav, Route.PriceChanged) { PriceChangedScreen(vm, nav) }
+                        }
+                        composable(Route.Timeout) {
+                            RequireAuth(vm, nav, Route.Timeout) { TimeoutScreen(vm, nav) }
+                        }
+                        composable("bayar/{id}") { back ->
+                            val id = back.arguments?.getString("id").orEmpty()
+                            RequireAuth(vm, nav, Route.payment(id)) { PaymentScreen(vm, nav, id) }
+                        }
+                        composable("instruksi/{id}") { back ->
+                            val id = back.arguments?.getString("id").orEmpty()
+                            RequireAuth(vm, nav, Route.instruction(id)) { InstructionScreen(vm, nav, id) }
+                        }
+                        composable("sukses/{id}") { back ->
+                            val id = back.arguments?.getString("id").orEmpty()
+                            RequireAuth(vm, nav, Route.success(id)) { SuccessScreen(vm, nav, id) }
+                        }
+                        composable("voucher/{id}") { back ->
+                            val id = back.arguments?.getString("id").orEmpty()
+                            RequireAuth(vm, nav, Route.voucher(id)) { VoucherScreen(vm, nav, id) }
+                        }
+                        composable("order/{id}") { back ->
+                            val id = back.arguments?.getString("id").orEmpty()
+                            RequireAuth(vm, nav, Route.order(id)) { OrderDetailScreen(vm, nav, id) }
+                        }
+                        composable("batal/{id}") { back ->
+                            val id = back.arguments?.getString("id").orEmpty()
+                            RequireAuth(vm, nav, Route.cancel(id)) { CancelScreen(vm, nav, id) }
+                        }
+                        composable("ulasan/{id}") { back ->
+                            val id = back.arguments?.getString("id").orEmpty()
+                            RequireAuth(vm, nav, Route.review(id)) { ReviewScreen(vm, nav, id) }
+                        }
+                        composable("ulasan-saya") {
+                            RequireAuth(vm, nav, "ulasan-saya") { MyReviewsScreen(vm, nav) }
+                        }
+                        composable(Route.Notifications) {
+                            RequireAuth(vm, nav, Route.Notifications) { NotificationsScreen(vm, nav) }
+                        }
+                        composable(Route.EditProfile) {
+                            RequireAuth(vm, nav, Route.EditProfile) { EditProfileScreen(vm, nav) }
+                        }
+                        composable(Route.Travelers) {
+                            RequireAuth(vm, nav, Route.Travelers) { TravelersScreen(vm, nav) }
+                        }
+                        composable(Route.Settings) {
+                            RequireAuth(vm, nav, Route.Settings) { SettingsScreen(vm, nav) }
+                        }
+                        composable(Route.Security) {
+                            RequireAuth(vm, nav, Route.Security) { SecurityScreen(vm, nav) }
+                        }
+                        composable(Route.Logout) {
+                            RequireAuth(vm, nav, Route.Logout) { LogoutScreen(vm, nav) }
                         }
                     }
                 }
@@ -189,10 +258,33 @@ internal fun HolidayApp(vm: HolidayViewModel = viewModel()) {
 }
 
 /**
- * Wadah 5 tab utama yang mempertahankan komposisi tab di memori.
- * Saat pengguna menekan atau menggeser Liquid Glass bottom nav, perpindahan layar terjadi murni di GPU
- * tanpa menghancurkan/membangun ulang layar, sehingga animasi gelembung kaca meluncur mulus 60/120fps.
+ * Guard rute terproteksi: memastikan pengguna memiliki sesi autentikasi aktif sebelum
+ * merender layar sensitif (checkout, pembayaran, e-tiket, pesanan, profil, pengaturan).
+ * Bila belum login, otomatis dialihkan ke Login dan dikembalikan ke `returnRoute` setelah masuk.
  */
+@Composable
+private fun RequireAuth(
+    vm: HolidayViewModel,
+    nav: NavController,
+    returnRoute: String,
+    content: @Composable () -> Unit
+) {
+    val signedIn = vm.signedIn
+    LaunchedEffect(signedIn, returnRoute) {
+        if (!signedIn) {
+            vm.afterLogin = returnRoute
+            val blockedRoute = nav.currentDestination?.route
+            nav.navigate(Route.Login) {
+                if (blockedRoute != null && blockedRoute != Route.Login) {
+                    popUpTo(blockedRoute) { inclusive = true }
+                }
+                launchSingleTop = true
+            }
+        }
+    }
+    if (signedIn) content()
+}
+
 @Composable
 private fun MainTabsScreen(vm: HolidayViewModel, nav: NavController) {
     val active = vm.activeTab
@@ -202,7 +294,6 @@ private fun MainTabsScreen(vm: HolidayViewModel, nav: NavController) {
         if (active !in mounted) mounted.add(active)
     }
 
-    // Hangatkan 4 tab lain secara bertahap di jeda ringan setelah frame pertama Beranda stabil
     LaunchedEffect(Unit) {
         delay(380)
         Tab.entries.forEach { t ->
@@ -228,7 +319,6 @@ private fun MainTabsScreen(vm: HolidayViewModel, nav: NavController) {
                             .graphicsLayer { alpha = if (isCurrent) 1f else 0f }
                             .then(
                                 if (isCurrent) {
-                                    // Cegah sentuhan di area kosong menembus ke tab tidak aktif di belakang
                                     Modifier.pointerInput(Unit) {
                                         awaitPointerEventScope {
                                             while (true) {

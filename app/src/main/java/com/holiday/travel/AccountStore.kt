@@ -100,6 +100,98 @@ class AccountStore(private val context: Context) {
     val email: String get() = current?.email.orEmpty()
     fun find(email: String): String? = db.rawQuery("SELECT id FROM users WHERE email=?", arrayOf(email.trim())).use { if(it.moveToFirst()) it.getString(0) else null }
 
+    /** Sinkronkan akun Supabase (Auth UUID) ke cache SQLite lokal agar pesanan & profil offline tetap terhubung. */
+    internal fun syncSupabaseUser(
+        remoteId: String,
+        verifiedEmail: String,
+        fullName: String = "",
+        phone: String = "",
+        avatarPath: String = ""
+    ) {
+        val address = verifiedEmail.trim().lowercase(Locale.ROOT)
+        val token = Base64.encodeToString(ByteArray(32).also(random::nextBytes), Base64.NO_WRAP)
+        val encrypted = encode(token)
+        val digest = hash(token)
+        db.beginTransaction()
+        try {
+            val existingById = db.rawQuery("SELECT name,phone,avatar FROM users WHERE id=?", arrayOf(remoteId)).use {
+                if (it.moveToFirst()) Triple(it.getString(0), it.getString(1), it.getString(2)) else null
+            }
+            if (existingById == null) {
+                val existingEmailId = find(address)
+                val fallbackName = fullName.ifBlank { address.substringBefore('@') }
+                if (existingEmailId != null && existingEmailId != remoteId) {
+                    db.execSQL("DELETE FROM users WHERE id=?", arrayOf(existingEmailId))
+                }
+                db.execSQL(
+                    "INSERT INTO users(id,email,name,phone,avatar) VALUES(?,?,?,?,?)",
+                    arrayOf(remoteId, address, fallbackName, phone, avatarPath)
+                )
+            } else {
+                val mergedName = fullName.ifBlank { existingById.first }
+                val mergedPhone = phone.ifBlank { existingById.second }
+                val mergedAvatar = avatarPath.ifBlank { existingById.third }
+                db.execSQL(
+                    "UPDATE users SET email=?,name=?,phone=?,avatar=? WHERE id=?",
+                    arrayOf(address, mergedName, mergedPhone, mergedAvatar, remoteId)
+                )
+            }
+            db.execSQL("DELETE FROM sessions WHERE user_id=? OR expires<=?", arrayOf(remoteId, System.currentTimeMillis()))
+            db.execSQL("INSERT INTO sessions VALUES(?,?,?)", arrayOf(digest, remoteId, System.currentTimeMillis() + 30L * 86400000))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        settings.edit().putString("token", encrypted).apply()
+        cachedToken = digest
+        invalidateProfile()
+    }
+
+    internal fun saveSupabaseSession(session: SupabaseSession) {
+        val json = org.json.JSONObject()
+            .put("access", session.accessToken)
+            .put("refresh", session.refreshToken)
+            .put("exp", session.expiresAtSec)
+            .put("uid", session.user.id)
+            .put("email", session.user.email)
+            .put("name", session.user.fullName)
+            .put("phone", session.user.phone)
+            .put("avatar", session.user.avatarUrl)
+            .toString()
+        settings.edit().putString("sb_session", encode(json)).apply()
+    }
+
+    internal fun loadSupabaseSession(): SupabaseSession? {
+        val raw = settings.getString("sb_session", null) ?: return null
+        return runCatching {
+            val o = org.json.JSONObject(decode(raw))
+            SupabaseSession(
+                accessToken = o.getString("access"),
+                refreshToken = o.getString("refresh"),
+                expiresAtSec = o.getLong("exp"),
+                user = SupabaseUser(
+                    id = o.getString("uid"),
+                    email = o.optString("email"),
+                    fullName = o.optString("name"),
+                    phone = o.optString("phone"),
+                    avatarUrl = o.optString("avatar")
+                )
+            )
+        }.getOrNull()
+    }
+
+    internal fun clearSupabaseSession() {
+        settings.edit().remove("sb_session").remove("pkce_verifier").apply()
+    }
+
+    internal fun savePkceVerifier(verifier: String) {
+        settings.edit().putString("pkce_verifier", encode(verifier)).apply()
+    }
+
+    internal fun consumePkceVerifier(): String? {
+        val raw = settings.getString("pkce_verifier", null) ?: return null
+        settings.edit().remove("pkce_verifier").apply()
+        return runCatching { decode(raw) }.getOrNull()
+    }
+
     internal fun signIn(verifiedEmail: String, fullName: String = "", phone: String = "") {
         val address = verifiedEmail.trim().lowercase(Locale.ROOT)
         val token = Base64.encodeToString(ByteArray(32).also(random::nextBytes), Base64.NO_WRAP)
@@ -141,7 +233,7 @@ class AccountStore(private val context: Context) {
     private fun clearSession() {
         cachedToken = null
         invalidateProfile()
-        settings.edit().remove("token").apply()
+        settings.edit().remove("token").remove("sb_session").remove("pkce_verifier").apply()
     }
     fun delete() {
         val profile = requireNotNull(current)

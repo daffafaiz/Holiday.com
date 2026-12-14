@@ -1,5 +1,7 @@
 package com.holiday.travel.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -8,6 +10,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,15 +37,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,36 +55,40 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.holiday.travel.HolidayViewModel
+import com.holiday.travel.OtpOutcome
 import com.holiday.travel.OtpPurpose
-import com.holiday.travel.OtpResult
 import com.holiday.travel.R
 import com.holiday.travel.ui.components.BrandMark
 import com.holiday.travel.ui.components.ButtonKind
 import com.holiday.travel.ui.components.CircleIconButton
 import com.holiday.travel.ui.components.HolidayButton
-import com.holiday.travel.ui.components.HolidayCard
 import com.holiday.travel.ui.components.LabeledField
 import com.holiday.travel.ui.components.Page
 import com.holiday.travel.ui.components.Photo
 import com.holiday.travel.ui.components.PhotoCache
+import com.holiday.travel.ui.components.PillTabs
 import com.holiday.travel.ui.components.TextLink
 import com.holiday.travel.ui.components.mmss
 import com.holiday.travel.ui.components.rememberNotice
@@ -90,6 +101,7 @@ import com.holiday.travel.ui.theme.Radius
 import com.holiday.travel.ui.theme.Space
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // ---------- HL-01 Splash ----------
 
@@ -97,11 +109,12 @@ import kotlinx.coroutines.delay
 internal fun SplashScreen(vm: HolidayViewModel, nav: NavController) {
     val context = LocalContext.current
     LaunchedEffect(Unit) {
-        // Preload seluruh foto & logo katalog ke memori di Dispatchers.IO berbarengan dengan animasi lepas landas
+        // Preload seluruh foto & logo + validasi sesi Supabase Auth secara paralel dengan animasi pesawat
         val warm = async { PhotoCache.preload(context.applicationContext, vm.catalog.allDrawableIds) }
+        val sessionValid = async { vm.restoreSession() }
         delay(1850)
         warm.await()
-        if (vm.signedIn) {
+        if (sessionValid.await() && vm.signedIn) {
             vm.remindTrips()
             nav.goHome(vm)
         } else {
@@ -118,9 +131,7 @@ private fun SplashContent() {
     val still = com.holiday.travel.ui.components.LocalReduceMotion.current
     val density = LocalDensity.current
 
-    // Tahap 1: Pesawat diam sejenak di tengah -> melesat lurus diagonal ke kanan atas searah moncong (45°)
     val takeoff = remember { Animatable(if (still) 1f else 0f) }
-    // Tahap 2: Loading "Holiday.com" + "Memeriksa sesi..." muncul setelah pesawat lepas landas
     val loadingAlpha = remember { Animatable(if (still) 1f else 0f) }
 
     LaunchedEffect(still) {
@@ -136,7 +147,6 @@ private fun SplashContent() {
             listOf(160.dp to .10f, 112.dp to .15f, 72.dp to .20f).forEach { (r, a) ->
                 drawCircle(Color.White.copy(alpha = a), radius = r.toPx(), center = c, style = Stroke(1.dp.toPx()))
             }
-            // Jejak garis awan lurus 45° searah moncong pesawat saat lepas landas ke kanan atas
             val t = takeoff.value
             if (!still && t in 0.02f..0.98f) {
                 val maxTravel = size.maxDimension * 0.62f
@@ -159,7 +169,6 @@ private fun SplashContent() {
             }
         }
 
-        // Pesawat di tengah yang melesat lurus diagonal ke kanan atas (45° searah moncong)
         val travelPx = with(density) { 420.dp.toPx() }
         Box(
             Modifier
@@ -167,7 +176,6 @@ private fun SplashContent() {
                 .graphicsLayer {
                     val t = takeoff.value
                     val dist = t * travelPx
-                    // Gerak lurus diagonal kanan-atas tepat 45° sesuai arah moncong pesawat
                     translationX = dist * 0.70710677f
                     translationY = -dist * 0.70710677f
                     val s = 1f + t * 0.28f
@@ -189,7 +197,6 @@ private fun SplashContent() {
             )
         }
 
-        // Fase loading muncul bersih di tengah setelah pesawat lepas landas
         Column(
             Modifier
                 .align(Alignment.Center)
@@ -244,52 +251,186 @@ private fun OnboardingContent(onSkip: () -> Unit, onNext: () -> Unit) {
     }
 }
 
-// ---------- HL-03 Masuk ----------
+// ---------- HL-03 Masuk & Daftar (Supabase Auth Asli) ----------
 
 @Composable
 internal fun LoginScreen(vm: HolidayViewModel, nav: NavController) {
+    val context = LocalContext.current
     val notice = rememberNotice()
+    val scope = rememberCoroutineScope()
+
+    var mode by rememberSaveable { mutableStateOf("Masuk") } // "Masuk" | "Daftar"
+    var useOtp by rememberSaveable { mutableStateOf(false) }
+    var fullName by rememberSaveable { mutableStateOf("") }
+    var phone by rememberSaveable { mutableStateOf("+62") }
     var email by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var oauthBusy by remember { mutableStateOf<String?>(null) }
     var legal by remember { mutableStateOf(false) }
+
+    fun launchOAuth(provider: String) {
+        if (busy || oauthBusy != null) return
+        oauthBusy = provider
+        scope.launch {
+            vm.prepareOAuthUrl(provider)
+                .onSuccess { url ->
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                        .onFailure { notice("Tidak ada browser tersedia untuk login $provider.") }
+                }
+                .onFailure { notice(it.message ?: "Gagal memulai login $provider.") }
+            oauthBusy = null
+        }
+    }
+
     LightStatusIcons()
     Column(Modifier.fillMaxSize().background(HolidayColors.Surface).imePadding().verticalScroll(rememberScrollState())) {
-        Column(Modifier.fillMaxWidth().background(HolidayColors.Brand).statusBarsPadding()
-            .padding(horizontal = Space.Page).padding(top = Space.Lg, bottom = Space.Section),
-            verticalArrangement = Arrangement.spacedBy(Space.Lg)) {
+        Column(
+            Modifier.fillMaxWidth().background(HolidayColors.Brand).statusBarsPadding()
+                .padding(horizontal = Space.Page).padding(top = Space.Lg, bottom = Space.Section),
+            verticalArrangement = Arrangement.spacedBy(Space.Lg)
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
                 if (nav.previousBackStackEntry != null) CircleIconButton(Icons.Outlined.ChevronLeft, "Kembali", { nav.popBackStack() }, inverse = true)
                 BrandMark(inverse = true, large = true)
             }
             LoginBanner()
         }
-        Column(Modifier.offset(y = (-16).dp).fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .background(HolidayColors.Surface).padding(horizontal = Space.Page).padding(top = Space.Xxl).navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(Space.Lg)) {
+        Column(
+            Modifier.offset(y = (-16).dp).fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(HolidayColors.Surface).padding(horizontal = Space.Page).padding(top = Space.Xxl).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(Space.Md)
+        ) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
-                com.holiday.travel.ui.components.MaskRise("Selamat datang", MaterialTheme.typography.headlineLarge, HolidayColors.Ink)
-                Text("Masuk untuk melanjutkan perjalanan Anda.", style = MaterialTheme.typography.bodyMedium,
-                    color = HolidayColors.InkMuted, textAlign = TextAlign.Center)
+                Text(
+                    if (mode == "Daftar") "Buat akun baru" else "Selamat datang",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = HolidayColors.Ink
+                )
+                Text(
+                    if (mode == "Daftar") "Daftar untuk menyimpan pesanan, e-tiket, dan profil."
+                    else "Masuk untuk mengakses pesanan dan pemesanan tiket.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = HolidayColors.InkMuted,
+                    textAlign = TextAlign.Center
+                )
             }
-            LabeledField("Email", email, { email = it.trim(); error = null }, placeholder = "nama@email.com",
-                keyboard = KeyboardType.Email, imeAction = ImeAction.Done, error = error)
-            HolidayButton("Kirim kode", {
-                if (!vm.validEmail(email)) error = "Masukkan email lengkap, contoh nama@email.com."
-                else { vm.issueOtp(email, OtpPurpose.Login); nav.navigate(Route.Otp) }
+
+            PillTabs(listOf("Masuk", "Daftar"), mode, {
+                mode = it
+                error = null
+                if (it == "Daftar") useOtp = false
             })
-            Spacer(Modifier.height(Space.Xs))
+
+            if (mode == "Daftar") {
+                LabeledField(
+                    "Nama lengkap", fullName, { fullName = it; error = null },
+                    placeholder = "Nama sesuai identitas"
+                )
+                LabeledField(
+                    "Nomor HP", phone, { phone = it; error = null },
+                    placeholder = "+62 812 3456 7890",
+                    keyboard = KeyboardType.Phone
+                )
+            }
+
+            LabeledField(
+                "Email", email, { email = it.trim(); error = null },
+                placeholder = "nama@email.com",
+                keyboard = KeyboardType.Email,
+                imeAction = if (useOtp) ImeAction.Done else ImeAction.Next
+            )
+
+            if (!useOtp) {
+                PasswordField(
+                    label = "Kata sandi",
+                    value = password,
+                    onValueChange = { password = it; error = null },
+                    placeholder = if (mode == "Daftar") "Minimal 6 karakter" else "Masukkan kata sandi"
+                )
+            }
+
+            if (error != null) {
+                Text(error!!, style = MaterialTheme.typography.bodySmall, color = HolidayColors.Error)
+            }
+
+            HolidayButton(
+                text = when {
+                    useOtp -> "Kirim kode OTP ke email"
+                    mode == "Daftar" -> "Daftar sekarang"
+                    else -> "Masuk"
+                },
+                busy = busy,
+                onClick = {
+                    if (!vm.validEmail(email)) {
+                        error = "Masukkan email lengkap, contoh nama@email.com."
+                        return@HolidayButton
+                    }
+                    if (mode == "Daftar") {
+                        if (fullName.trim().length < 2) { error = "Tulis nama lengkap minimal 2 huruf."; return@HolidayButton }
+                        if (!validPhone(phone)) { error = "Nomor HP harus 9–15 digit."; return@HolidayButton }
+                        if (password.length < 6) { error = "Kata sandi minimal 6 karakter."; return@HolidayButton }
+                    } else if (!useOtp && password.length < 6) {
+                        error = "Masukkan kata sandi minimal 6 karakter."
+                        return@HolidayButton
+                    }
+
+                    busy = true
+                    error = null
+                    scope.launch {
+                        when {
+                            useOtp -> vm.sendSupabaseOtp(email, OtpPurpose.Login)
+                                .onSuccess {
+                                    notice("Kode OTP dikirim ke $email")
+                                    nav.navigate(Route.Otp)
+                                }
+                                .onFailure { error = it.message }
+                            mode == "Daftar" -> vm.signUpWithPassword(email, password, fullName, phone)
+                                .onSuccess { signedInNow ->
+                                    if (signedInNow) {
+                                        notice("Akun berhasil dibuat!")
+                                        nav.afterSignIn(vm)
+                                    } else {
+                                        notice("Kode verifikasi dikirim ke $email")
+                                        nav.navigate(Route.Otp)
+                                    }
+                                }
+                                .onFailure { error = it.message }
+                            else -> vm.signInWithPassword(email, password)
+                                .onSuccess {
+                                    notice("Berhasil masuk!")
+                                    nav.afterSignIn(vm)
+                                }
+                                .onFailure { error = it.message }
+                        }
+                        busy = false
+                    }
+                }
+            )
+
+            if (mode == "Masuk") {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TextLink(
+                        if (useOtp) "Masuk dengan email & kata sandi" else "Atau masuk dengan kode OTP email",
+                        { useOtp = !useOtp; error = null },
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+
             HolidayButton(
                 "Lanjutkan dengan Google",
-                { notice("Masuk dengan Google segera hadir dengan Supabase Auth. Gunakan email untuk saat ini.") },
+                { launchOAuth("google") },
                 kind = ButtonKind.Secondary,
-                note = "Segera",
+                busy = oauthBusy == "google",
                 leading = { Image(painterResource(R.drawable.ic_google), null, Modifier.size(20.dp)) }
             )
             HolidayButton(
                 "Lanjutkan dengan Apple",
-                { notice("Masuk dengan Apple segera hadir dengan Supabase Auth. Gunakan email untuk saat ini.") },
+                { launchOAuth("apple") },
                 kind = ButtonKind.Secondary,
-                note = "Segera",
+                busy = oauthBusy == "apple",
                 leading = { Image(painterResource(R.drawable.ic_apple), null, Modifier.size(20.dp)) }
             )
             HolidayButton("Lihat-lihat dulu", { vm.afterLogin = null; nav.goHome(vm) }, kind = ButtonKind.Secondary)
@@ -302,78 +443,149 @@ internal fun LoginScreen(vm: HolidayViewModel, nav: NavController) {
 }
 
 @Composable
+private fun PasswordField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+) {
+    var visible by rememberSaveable { mutableStateOf(false) }
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val borderColor = if (focused) HolidayColors.Brand else HolidayColors.OutlineSoft
+    Column(
+        Modifier.fillMaxWidth().clip(Radius.Md).background(HolidayColors.Surface)
+            .border(if (focused) 2.dp else 1.dp, borderColor, Radius.Md)
+            .padding(horizontal = Space.Lg, vertical = Space.Md),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = HolidayColors.Ink)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                interactionSource = source,
+                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = HolidayColors.Ink),
+                cursorBrush = SolidColor(HolidayColors.Brand),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                modifier = Modifier.weight(1f).semantics { contentDescription = label },
+                decorationBox = { inner ->
+                    Box {
+                        if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = HolidayColors.InkMuted)
+                        inner()
+                    }
+                }
+            )
+            Icon(
+                if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                contentDescription = if (visible) "Sembunyikan sandi" else "Tampilkan sandi",
+                tint = HolidayColors.InkMuted,
+                modifier = Modifier
+                    .size(22.dp)
+                    .clickable(role = Role.Button) { visible = !visible }
+            )
+        }
+    }
+}
+
+@Composable
 private fun LoginBanner() {
-    Box(Modifier.fillMaxWidth().height(128.dp).clip(Radius.Xl).background(HolidayColors.Deep.copy(alpha = .7f))
+    Box(Modifier.fillMaxWidth().height(112.dp).clip(Radius.Xl).background(HolidayColors.Deep.copy(alpha = .7f))
         .border(1.dp, Color.White.copy(alpha = .15f), Radius.Xl).semantics { }) {
         Canvas(Modifier.fillMaxSize()) {
             val sx = size.width / 350f
-            val sy = size.height / 128f
+            val sy = size.height / 112f
             fun wave(y0: Float, a: Float, b: Float, c: Float, d: Float, y1: Float) = Path().apply {
                 moveTo(0f, y0 * sy); cubicTo(a * sx, b * sy, c * sx, d * sy, size.width, y1 * sy)
                 lineTo(size.width, size.height); lineTo(0f, size.height); close()
             }
-            drawPath(wave(78f, 95f, 52f, 215f, 62f, 86f), HolidayColors.Brand.copy(alpha = .55f))
-            drawPath(wave(94f, 110f, 74f, 235f, 84f, 102f), HolidayColors.Sky.copy(alpha = .45f))
-            drawPath(wave(110f, 125f, 96f, 240f, 104f, 116f), HolidayColors.WaveLight.copy(alpha = .65f))
+            drawPath(wave(68f, 95f, 44f, 215f, 54f, 76f), HolidayColors.Brand.copy(alpha = .55f))
+            drawPath(wave(82f, 110f, 64f, 235f, 74f, 90f), HolidayColors.Sky.copy(alpha = .45f))
+            drawPath(wave(96f, 125f, 84f, 240f, 92f, 102f), HolidayColors.WaveLight.copy(alpha = .65f))
         }
-        Box(Modifier.align(Alignment.TopEnd).padding(top = Space.Lg, end = 28.dp).size(36.dp).clip(CircleShape)
+        Box(Modifier.align(Alignment.TopEnd).padding(top = Space.Md, end = 28.dp).size(34.dp).clip(CircleShape)
             .background(HolidayColors.Sky.copy(alpha = .35f)))
-        Icon(Icons.Filled.Flight, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(30.dp).offset(x = 1.dp).rotate(45f))
+        Icon(Icons.Filled.Flight, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(28.dp).offset(x = 1.dp).rotate(45f))
     }
 }
 
-// ---------- HL-04 Kode OTP ----------
+// ---------- HL-04 Kode OTP (Verifikasi Email Supabase Auth Asli) ----------
 
 @Composable
 internal fun OtpScreen(vm: HolidayViewModel, nav: NavController) {
     val notice = rememberNotice()
-    var challenge by remember { mutableStateOf(vm.otp) }
+    val scope = rememberCoroutineScope()
+    val current = vm.pendingOtp
     var code by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    var issuedAt by remember { mutableStateOf(challenge?.issuedAt ?: 0L) }
+    var busy by remember { mutableStateOf(false) }
+    var resending by remember { mutableStateOf(false) }
+    var issuedAt by remember(current?.issuedAt) { mutableStateOf(current?.issuedAt ?: 0L) }
     val resendIn = rememberRemaining(issuedAt + 60_000)
-    val current = challenge
+
     if (current == null) {
         Page(title = "Verifikasi email", onBack = { nav.popBackStack() }, brand = true) {
-            Text("Kode ini sudah dipakai atau kedaluwarsa. Kembali dan minta kode baru.",
+            Text("Sesi verifikasi sudah selesai atau kedaluwarsa. Kembali dan minta kode baru.",
                 style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
         }
         return
     }
+
     fun submit() {
-        if (code.length < 6) { error = "Masukkan 6 digit kode."; return }
-        when (val r = vm.verifyOtp(code)) {
-            OtpResult.SignedIn -> nav.afterSignIn(vm)
-            OtpResult.NeedProfile -> nav.navigate(Route.NewProfile) { popUpTo(Route.Otp) { inclusive = true } }
-            OtpResult.EmailChanged -> { notice("Email diperbarui"); nav.popBackStack() }
-            is OtpResult.Wrong -> { error = "Kode salah. Sisa ${r.left} percobaan."; code = "" }
-            OtpResult.Expired -> error = "Kode kedaluwarsa. Minta kode baru."
-            OtpResult.Locked -> error = "Percobaan habis. Minta kode baru."
+        if (busy) return
+        if (code.length < 6) { error = "Masukkan 6 digit kode dari email."; return }
+        busy = true
+        error = null
+        scope.launch {
+            vm.verifySupabaseOtp(code)
+                .onSuccess { outcome ->
+                    when (outcome) {
+                        OtpOutcome.SignedIn -> { notice("Verifikasi berhasil!"); nav.afterSignIn(vm) }
+                        OtpOutcome.NeedProfile -> nav.navigate(Route.NewProfile) { popUpTo(Route.Otp) { inclusive = true } }
+                        OtpOutcome.EmailChanged -> { notice("Email diperbarui"); nav.popBackStack() }
+                    }
+                }
+                .onFailure {
+                    error = it.message ?: "Kode verifikasi salah atau kedaluwarsa."
+                    code = ""
+                }
+            busy = false
         }
     }
+
     Page(footer = {
-        HolidayCard(color = HolidayColors.Mist.copy(alpha = .7f), padding = Space.Xl) {
-            Text("Mode demo", style = MaterialTheme.typography.titleMedium, color = HolidayColors.OnMist)
-            Text("Email belum dikirim sungguhan di versi ini. Kode untuk ${current.email}:",
-                style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
-            Text(current.code, style = MonoLarge, color = HolidayColors.Ink)
-        }
-        HolidayButton("Verifikasi", ::submit)
+        HolidayButton("Verifikasi", ::submit, busy = busy)
     }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CircleIconButton(Icons.Outlined.ChevronLeft, "Kembali", { nav.popBackStack() })
         }
         Text("Verifikasi email", style = MaterialTheme.typography.headlineLarge, color = HolidayColors.Ink)
-        Text("Masukkan 6 digit yang dikirim ke ${current.email}.", style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
+        Text(
+            "Masukkan 6 digit kode verifikasi yang dikirim Supabase Auth ke ${current.email}. Periksa juga folder Spam bila belum masuk.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = HolidayColors.InkMuted
+        )
         OtpBoxes(code, { code = it; error = null; if (it.length == 6) submit() }, error != null)
         if (error != null) Text(error!!, style = MaterialTheme.typography.bodySmall, color = HolidayColors.Error)
-        if (resendIn > 0) Text("Kirim ulang dalam ${mmss(resendIn)} · Kode berlaku 5 menit.",
-            style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
-        else TextLink("Kirim ulang kode", {
-            challenge = vm.issueOtp(current.email, current.purpose)
-            issuedAt = challenge!!.issuedAt
-            code = ""; error = null
-            notice("Kode baru dibuat")
+        if (resendIn > 0) Text(
+            "Kirim ulang dalam ${mmss(resendIn)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = HolidayColors.InkMuted
+        ) else TextLink(if (resending) "Mengirim..." else "Kirim ulang kode", {
+            if (resending) return@TextLink
+            resending = true
+            scope.launch {
+                vm.sendSupabaseOtp(current.email, current.purpose)
+                    .onSuccess {
+                        issuedAt = System.currentTimeMillis()
+                        code = ""; error = null
+                        notice("Kode baru dikirim ke ${current.email}")
+                    }
+                    .onFailure { error = it.message }
+                resending = false
+            }
         })
     }
 }
@@ -406,8 +618,8 @@ private fun OtpBoxes(value: String, onChange: (String) -> Unit, invalid: Boolean
 
 @Composable
 internal fun NewProfileScreen(vm: HolidayViewModel, nav: NavController) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var phone by rememberSaveable { mutableStateOf("+62") }
+    var name by rememberSaveable { mutableStateOf(vm.profile?.name.orEmpty().takeIf { it != vm.pendingEmail.substringBefore('@') }.orEmpty()) }
+    var phone by rememberSaveable { mutableStateOf(vm.profile?.phone?.ifBlank { "+62" } ?: "+62") }
     var nameError by remember { mutableStateOf<String?>(null) }
     var phoneError by remember { mutableStateOf<String?>(null) }
     Page(footer = {
@@ -418,7 +630,7 @@ internal fun NewProfileScreen(vm: HolidayViewModel, nav: NavController) {
         })
     }) {
         Text("Lengkapi profil", style = MaterialTheme.typography.headlineLarge, color = HolidayColors.Ink)
-        Text("Akun baru untuk ${vm.pendingEmail}.", style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
+        Text("Akun untuk ${vm.pendingEmail.ifBlank { vm.profile?.email.orEmpty() }}.", style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
         LabeledField("Nama lengkap", name, { name = it; nameError = null }, placeholder = "Nama sesuai identitas", error = nameError)
         LabeledField("Nomor HP", phone, { phone = it; phoneError = null }, keyboard = KeyboardType.Phone,
             imeAction = ImeAction.Done, error = phoneError)
@@ -443,6 +655,6 @@ private fun OtpBoxesPreview() = HolidayTheme {
     Column(Modifier.padding(Space.Page)) {
         OtpBoxes("1234", {}, false)
         Spacer(Modifier.width(1.dp))
-        Text("Kode demo", style = MonoSmall)
+        Text("Kode verifikasi", style = MonoSmall)
     }
 }

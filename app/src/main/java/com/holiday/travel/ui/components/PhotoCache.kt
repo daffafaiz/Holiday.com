@@ -55,8 +55,20 @@ internal object PhotoCache {
         return withContext(Dispatchers.IO) {
             fileCache.get(path)?.let { return@withContext it }
             runCatching {
-                val f = File(path)
-                if (!f.exists()) null else BitmapFactory.decodeFile(path)?.asImageBitmap()
+                if (path.startsWith("http://") || path.startsWith("https://")) {
+                    val conn = (java.net.URL(path).openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 10_000
+                        readTimeout = 15_000
+                    }
+                    try {
+                        conn.inputStream.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+                    } finally {
+                        conn.disconnect()
+                    }
+                } else {
+                    val f = File(path)
+                    if (!f.exists()) null else BitmapFactory.decodeFile(path)?.asImageBitmap()
+                }
             }.getOrNull()?.also { fileCache.put(path, it) }
         }
     }
