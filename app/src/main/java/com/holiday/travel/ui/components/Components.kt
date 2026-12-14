@@ -67,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -269,6 +270,7 @@ fun HolidayButton(
     enabled: Boolean = true,
     busy: Boolean = false,
     note: String? = null,
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val (bg, fg, border) = when (kind) {
         ButtonKind.Primary -> Triple(HolidayColors.Brand, Color.White, null)
@@ -289,6 +291,7 @@ fun HolidayButton(
     ) {
         if (busy) BouncingDots(fg, dot = 7.dp)
         else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
+            leading?.invoke()
             Text(text, style = MaterialTheme.typography.labelLarge, color = if (enabled) fg else HolidayColors.InkMuted,
                 textAlign = TextAlign.Center)
             if (note != null) Tag(note, Tone.Neutral)
@@ -357,17 +360,71 @@ fun Callout(title: String, link: String, modifier: Modifier = Modifier, onLink: 
 }
 
 @Composable
-fun Photo(@DrawableRes id: Int, description: String?, modifier: Modifier = Modifier) {
+fun Photo(
+    @DrawableRes id: Int,
+    description: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
+) {
     val context = LocalContext.current
     val cached = PhotoCache.peek(id)
-    val bitmap by produceState(initialValue = cached, key1 = id) {
-        if (value == null) value = PhotoCache.load(context.applicationContext, id)
-    }
-    val bmp = bitmap
-    if (bmp != null) {
-        Image(bitmap = bmp, contentDescription = description, modifier = modifier, contentScale = ContentScale.Crop)
+    if (cached != null) {
+        Image(bitmap = cached, contentDescription = description, modifier = modifier, contentScale = contentScale)
     } else {
-        Box(modifier.background(HolidayColors.SurfaceLow))
+        val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = id) {
+            value = PhotoCache.load(context.applicationContext, id)
+        }
+        val bmp = bitmap
+        if (bmp != null) {
+            Image(bitmap = bmp, contentDescription = description, modifier = modifier, contentScale = contentScale)
+        } else {
+            Box(modifier.background(HolidayColors.SurfaceLow))
+        }
+    }
+}
+
+/** Avatar profil bulat tersinkronisasi (menampilkan foto unggahan, inisial nama, atau ikon orang). */
+@Composable
+fun ProfileAvatar(
+    name: String?,
+    avatarPath: String?,
+    size: Dp = 44.dp,
+    modifier: Modifier = Modifier,
+    inverse: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    contentDescriptionLabel: String = "Profil"
+) {
+    val path = avatarPath.orEmpty()
+    val cached = PhotoCache.peekFile(path)
+    val loaded by produceState<ImageBitmap?>(initialValue = cached, key1 = path) {
+        value = if (path.isBlank()) null else PhotoCache.peekFile(path) ?: PhotoCache.loadFile(path)
+    }
+    val bmp = cached ?: loaded
+    val borderColor = if (inverse) Color.White.copy(alpha = 0.65f) else HolidayColors.Brand.copy(alpha = 0.30f)
+    val bgColor = if (inverse) HolidayColors.Deep else HolidayColors.Mist
+    val textColor = if (inverse) Color.White else HolidayColors.Deep
+
+    Box(
+        modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(1.5.dp, borderColor, CircleShape)
+            .then(if (onClick != null) Modifier.pressable(onClickLabel = contentDescriptionLabel, onClick = onClick) else Modifier)
+            .semantics { contentDescription = contentDescriptionLabel },
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            bmp != null -> Image(bitmap = bmp, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            !name.isNullOrBlank() -> Text(
+                name.trim().take(1).uppercase(),
+                style = if (size >= 64.dp) MaterialTheme.typography.headlineLarge
+                    else if (size >= 48.dp) MaterialTheme.typography.titleLarge
+                    else MaterialTheme.typography.titleMedium,
+                color = textColor
+            )
+            else -> Icon(Icons.Outlined.Person, null, tint = textColor, modifier = Modifier.size(size * 0.5f))
+        }
     }
 }
 

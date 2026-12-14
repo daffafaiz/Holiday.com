@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -61,6 +63,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,11 +72,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.holiday.travel.BookingTicket
@@ -119,6 +125,7 @@ import com.holiday.travel.ui.theme.MonoSmall
 import com.holiday.travel.ui.theme.Radius
 import com.holiday.travel.ui.theme.Space
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import kotlin.coroutines.cancellation.CancellationException
@@ -156,8 +163,9 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
         catch (e: CancellationException) { throw e } catch (e: Exception) { Load.Failed(e.message ?: "Kamar tidak terbaca.") }
     }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    var photo by rememberSaveable { mutableIntStateOf(0) }
-    val photos = listOf(vm.catalog.picture(h.getString("s")), R.drawable.kamar, R.drawable.resto, R.drawable.kolam).distinct()
+    val photos = remember(id) { listOf(vm.catalog.picture(h.getString("s")), R.drawable.kamar, R.drawable.resto, R.drawable.kolam).distinct() }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { photos.size })
+    val scope = rememberCoroutineScope()
     @Suppress("UNUSED_VARIABLE") val rev = vm.revision
     val saved = vm.isSaved(id)
     val rates = (state as? Load.Ready)?.data.orEmpty()
@@ -171,8 +179,10 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
                 if (vm.signedIn) nav.navigate(Route.Booker) else nav.needLogin(vm, Route.Booker)
             }, enabled = selected != null)
         }) {
-        Box(Modifier.fillMaxWidth().height(192.dp).clip(Radius.Xl)) {
-            Photo(photos[photo], "Foto ${h.displayName} ${photo + 1}", Modifier.fillMaxSize())
+        Box(Modifier.fillMaxWidth().height(206.dp).clip(Radius.Xl)) {
+            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { idx ->
+                Photo(photos[idx], "Foto ${h.displayName} ${idx + 1}", Modifier.fillMaxSize())
+            }
             Box(Modifier.align(Alignment.TopEnd).padding(Space.Md).size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .95f))
                 .clickable(role = Role.Button, onClickLabel = if (saved) "Hapus dari tersimpan" else "Simpan hotel") {
                     notice(if (vm.toggleSaved(id)) "Disimpan ke Tersimpan" else "Dihapus dari Tersimpan")
@@ -180,15 +190,18 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
                 Icon(if (saved) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null,
                     tint = if (saved) HolidayColors.Error else HolidayColors.Ink)
             }
-            Text("${photo + 1} / ${photos.size} foto", style = MaterialTheme.typography.labelSmall, color = Color.White,
+            Text("${pagerState.currentPage + 1} / ${photos.size} foto", style = MaterialTheme.typography.labelSmall, color = Color.White,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(Space.Md).clip(Radius.Pill)
                     .background(HolidayColors.Deep.copy(alpha = .85f)).padding(horizontal = Space.Md, vertical = Space.Xs))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
             photos.forEachIndexed { i, res ->
+                val activeThumb = i == pagerState.currentPage
                 Photo(res, null, Modifier.weight(1f).height(64.dp).clip(Radius.Lg)
-                    .border(if (i == photo) 2.dp else 1.dp, if (i == photo) HolidayColors.Brand else HolidayColors.OutlineSoft, Radius.Lg)
-                    .clickable(role = Role.Button, onClickLabel = "Lihat foto ${i + 1}") { photo = i })
+                    .border(if (activeThumb) 2.5.dp else 1.dp, if (activeThumb) HolidayColors.Brand else HolidayColors.OutlineSoft, Radius.Lg)
+                    .clickable(role = Role.Button, onClickLabel = "Lihat foto ${i + 1}") {
+                        scope.launch { pagerState.animateScrollToPage(i) }
+                    })
             }
         }
         Row(verticalAlignment = Alignment.Top) {
@@ -212,7 +225,13 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
                         Column(Modifier.weight(1f).clip(Radius.Lg).background(HolidayColors.SurfaceLow).padding(Space.Sm),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
                             Icon(amenityIcons[a] ?: Icons.Outlined.Check, null, tint = HolidayColors.Brand, modifier = Modifier.size(20.dp))
-                            Text(facilities[a] ?: a, style = MaterialTheme.typography.labelSmall, color = HolidayColors.Ink, maxLines = 1)
+                            val shortFacility = when (a) {
+                                "kolam" -> "Kolam"
+                                "gym" -> "Gym"
+                                else -> facilities[a] ?: a
+                            }
+                            Text(shortFacility, style = MaterialTheme.typography.labelSmall, color = HolidayColors.Ink,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                         }
                     }
                     repeat(4 - row.size) { Box(Modifier.weight(1f)) }
@@ -337,7 +356,24 @@ internal fun BookerScreen(vm: HolidayViewModel, nav: NavController) {
         HolidayCard(padding = Space.Md) {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.Md), verticalAlignment = Alignment.CenterVertically) {
                 val scene = d.product.optString("s")
-                if (scene.isNotEmpty()) Photo(vm.catalog.picture(scene), o.title, Modifier.size(80.dp).clip(Radius.Md))
+                if (scene.isNotEmpty()) {
+                    if (o.isHotel) {
+                        Photo(vm.catalog.picture(scene), o.title, Modifier.size(80.dp).clip(Radius.Md))
+                    } else {
+                        Box(
+                            Modifier
+                                .width(84.dp)
+                                .height(54.dp)
+                                .clip(Radius.Md)
+                                .background(Color.White)
+                                .border(1.dp, HolidayColors.OutlineSoft.copy(alpha = 0.8f), Radius.Md)
+                                .padding(6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Photo(vm.catalog.picture(scene), o.title, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        }
+                    }
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(o.title, style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
                     Text(o.detail, style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)

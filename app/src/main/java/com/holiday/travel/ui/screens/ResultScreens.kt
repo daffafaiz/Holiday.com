@@ -53,6 +53,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -297,11 +298,23 @@ private fun TicketResultCard(vm: HolidayViewModel, item: ResultItem, onClick: ()
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (scene.isNotEmpty()) {
-                Photo(
-                    vm.catalog.picture(scene),
-                    t.displayName,
-                    Modifier.width(92.dp).height(64.dp).clip(Radius.Md)
-                )
+                Box(
+                    Modifier
+                        .width(82.dp)
+                        .height(50.dp)
+                        .clip(Radius.Md)
+                        .background(Color.White)
+                        .border(1.dp, HolidayColors.OutlineSoft.copy(alpha = 0.75f), Radius.Md)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Photo(
+                        vm.catalog.picture(scene),
+                        t.displayName,
+                        Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit
+                    )
+                }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Xs)) {

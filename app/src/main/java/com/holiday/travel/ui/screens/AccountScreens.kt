@@ -1,10 +1,17 @@
 package com.holiday.travel.ui.screens
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,17 +20,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,6 +80,7 @@ import com.holiday.travel.ui.components.LazyPage
 import com.holiday.travel.ui.components.Page
 import com.holiday.travel.ui.components.Photo
 import com.holiday.travel.ui.components.PillTabs
+import com.holiday.travel.ui.components.ProfileAvatar
 import com.holiday.travel.ui.components.SectionTitle
 import com.holiday.travel.ui.components.SelectField
 import com.holiday.travel.ui.components.Tab
@@ -72,8 +89,10 @@ import com.holiday.travel.ui.components.rememberNotice
 import com.holiday.travel.ui.theme.HolidayColors
 import com.holiday.travel.ui.theme.Radius
 import com.holiday.travel.ui.theme.Space
+import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -134,7 +153,16 @@ internal fun AccountScreen(vm: HolidayViewModel, nav: NavController) {
             InfoCard("Masuk atau daftar", "Simpan pesanan, penumpang, dan voucher di akunmu.", onClick = { nav.needLogin(vm, "akun") })
             MenuCard("Pusat bantuan", "FAQ seputar pemesanan") { nav.navigate(Route.help()) }
         } else {
-            MenuCard(p.name, "${p.email} · Ubah profil") { nav.navigate(Route.EditProfile) }
+            HolidayCard(onClick = { nav.navigate(Route.EditProfile) }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
+                    ProfileAvatar(p.name, p.avatar, size = 56.dp, contentDescriptionLabel = "Foto profil ${p.name}")
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(p.name, style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
+                        Text("${p.email} · Ubah profil", style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
+                    }
+                    Icon(Icons.Outlined.ChevronRight, null, tint = HolidayColors.InkMuted)
+                }
+            }
             MenuCard("Penumpang tersimpan", "Kelola data penumpang") { nav.navigate(Route.Travelers) }
             MenuCard("Ulasan saya", "Riwayat ulasan") { nav.navigate("ulasan-saya") }
             MenuCard("Pengaturan", "Notifikasi dan gerakan animasi") { nav.navigate(Route.Settings) }
@@ -167,14 +195,50 @@ internal fun MyReviewsScreen(vm: HolidayViewModel, nav: NavController) {
 
 // ---------- HL-20 Ubah profil ----------
 
+private fun saveSquareAvatar(context: Context, source: Bitmap): String {
+    val side = minOf(source.width, source.height)
+    val left = (source.width - side) / 2
+    val top = (source.height - side) / 2
+    val cropped = Bitmap.createBitmap(source, left, top, side, side)
+    val scaled = Bitmap.createScaledBitmap(cropped, 320, 320, true)
+    if (cropped !== source && cropped !== scaled) cropped.recycle()
+    val file = File(context.filesDir, "avatar-${UUID.randomUUID()}.jpg")
+    file.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 86, it) }
+    if (scaled !== source) scaled.recycle()
+    return file.absolutePath
+}
+
+private fun saveSquareAvatarUri(context: Context, uri: Uri): String {
+    val bmp = context.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it) }
+        ?: error("Gambar tidak bisa dibaca")
+    return try { saveSquareAvatar(context, bmp) } finally { bmp.recycle() }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun EditProfileScreen(vm: HolidayViewModel, nav: NavController) {
+    val context = LocalContext.current
     val notice = rememberNotice()
     val p = vm.profile ?: run { nav.popBackStack(); return }
     var name by rememberSaveable { mutableStateOf(p.name) }
     var email by rememberSaveable { mutableStateOf(p.email) }
     var phone by rememberSaveable { mutableStateOf(p.phone) }
     var errors by remember { mutableStateOf(mapOf<String, String>()) }
+    var showPhotoSheet by remember { mutableStateOf(false) }
+
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching { saveSquareAvatarUri(context, uri) }
+            .onSuccess { path -> vm.updateAvatar(path); notice("Foto profil diperbarui") }
+            .onFailure { notice("Foto gagal dimuat. Pilih gambar lain.") }
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
+        if (bmp == null) return@rememberLauncherForActivityResult
+        runCatching { saveSquareAvatar(context, bmp) }
+            .onSuccess { path -> vm.updateAvatar(path); notice("Foto profil diperbarui") }
+            .onFailure { notice("Foto gagal disimpan. Coba lagi.") }
+    }
+
     Page(title = "Ubah profil", onBack = { nav.popBackStack() }, footer = {
         HolidayButton("Simpan perubahan", {
             val changedEmail = !email.equals(p.email, ignoreCase = true)
@@ -190,14 +254,110 @@ internal fun EditProfileScreen(vm: HolidayViewModel, nav: NavController) {
             else { notice("Profil tersimpan"); nav.popBackStack() }
         })
     }) {
-        Box(Modifier.fillMaxWidth().height(112.dp).clip(Radius.Xl)
-            .background(Brush.linearGradient(listOf(HolidayColors.Brand, HolidayColors.Deep))), contentAlignment = Alignment.BottomStart) {
-            Text(p.name.take(1).uppercase(), style = MaterialTheme.typography.displaySmall, color = Color.White, modifier = Modifier.padding(Space.Xl))
+        // Kartu foto profil interaktif dengan tombol edit & sinkron langsung ke Beranda + Akun
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(Radius.Xl)
+                .background(Brush.linearGradient(listOf(HolidayColors.Brand, HolidayColors.Deep)))
+                .clickable(role = Role.Button, onClickLabel = "Ubah foto profil") { showPhotoSheet = true }
+                .padding(Space.Xl),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.Lg)
+        ) {
+            Box(Modifier.size(84.dp)) {
+                ProfileAvatar(
+                    name = name.ifBlank { p.name },
+                    avatarPath = p.avatar,
+                    size = 84.dp,
+                    inverse = true,
+                    contentDescriptionLabel = "Foto profil"
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(1.5.dp, HolidayColors.Brand, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.PhotoCamera, null, tint = HolidayColors.Brand, modifier = Modifier.size(16.dp))
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
+                Text(name.ifBlank { p.name }, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Text(p.email, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.88f))
+                Row(
+                    Modifier
+                        .padding(top = 2.dp)
+                        .clip(Radius.Pill)
+                        .background(Color.White.copy(alpha = 0.22f))
+                        .border(1.dp, Color.White.copy(alpha = 0.45f), Radius.Pill)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Outlined.Edit, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Text("Ubah foto profil", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                }
+            }
         }
         LabeledField("Nama lengkap", name, { name = it }, error = errors["name"])
         LabeledField("Email", email, { email = it.trim() }, keyboard = KeyboardType.Email, error = errors["email"],
             helper = "Perubahan email memerlukan kode OTP.")
         LabeledField("Nomor HP", phone, { phone = it }, keyboard = KeyboardType.Phone, error = errors["phone"])
+    }
+
+    if (showPhotoSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showPhotoSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = HolidayColors.Surface
+        ) {
+            Column(
+                Modifier.padding(horizontal = Space.Page).padding(bottom = Space.Xxl).navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(Space.Sm)
+            ) {
+                SectionTitle("Ubah foto profil", style = MaterialTheme.typography.titleLarge)
+                HolidayCard(onClick = {
+                    showPhotoSheet = false
+                    gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
+                        Icon(Icons.Outlined.PhotoLibrary, null, tint = HolidayColors.Brand)
+                        Column(Modifier.weight(1f)) {
+                            Text("Pilih dari galeri", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
+                            Text("Foto akan dipotong bulat & disinkronkan ke Beranda", style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
+                        }
+                    }
+                }
+                HolidayCard(onClick = {
+                    showPhotoSheet = false
+                    try { camera.launch(null) } catch (_: ActivityNotFoundException) { notice("Aplikasi kamera tidak ditemukan. Pilih dari galeri.") }
+                }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
+                        Icon(Icons.Outlined.PhotoCamera, null, tint = HolidayColors.Brand)
+                        Column(Modifier.weight(1f)) {
+                            Text("Ambil dari kamera", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
+                            Text("Gunakan foto langsung dari kamera HP", style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
+                        }
+                    }
+                }
+                if (p.avatar.isNotEmpty()) {
+                    HolidayCard(onClick = {
+                        showPhotoSheet = false
+                        vm.updateAvatar("")
+                        notice("Foto profil dihapus")
+                    }) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
+                            Icon(Icons.Outlined.DeleteOutline, null, tint = HolidayColors.Error)
+                            Text("Hapus foto profil", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Error)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

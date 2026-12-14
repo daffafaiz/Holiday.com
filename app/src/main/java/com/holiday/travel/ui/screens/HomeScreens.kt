@@ -93,6 +93,7 @@ import com.holiday.travel.ui.components.LocalReduceMotion
 import com.holiday.travel.ui.components.Page
 import com.holiday.travel.ui.components.Photo
 import com.holiday.travel.ui.components.PillTabs
+import com.holiday.travel.ui.components.ProfileAvatar
 import com.holiday.travel.ui.components.ScoreBadge
 import com.holiday.travel.ui.components.SectionTitle
 import com.holiday.travel.ui.components.SelectField
@@ -267,7 +268,14 @@ internal fun HomeScreen(vm: HolidayViewModel, nav: NavController, isActive: Bool
                     CircleIconButton(Icons.Outlined.Notifications, "Notifikasi", {
                         if (vm.signedIn) nav.navigate(Route.Notifications) else nav.needLogin(vm, Route.Notifications)
                     }, inverse = true)
-                    CircleIconButton(Icons.Outlined.Person, "Akun", { nav.openTab(vm, Tab.Account) }, inverse = true)
+                    ProfileAvatar(
+                        name = vm.profile?.name,
+                        avatarPath = vm.profile?.avatar,
+                        size = 46.dp,
+                        inverse = true,
+                        onClick = { nav.openTab(vm, Tab.Account) },
+                        contentDescriptionLabel = "Akun"
+                    )
                 }
             }
         }

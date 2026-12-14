@@ -34,9 +34,9 @@ internal class Catalog(context: Context) {
         R.drawable.sawah, R.drawable.pantai, R.drawable.pesawat_hero, R.drawable.candi,
         R.drawable.gunung, R.drawable.kota, R.drawable.kolam, R.drawable.vila,
         R.drawable.hotel_kota, R.drawable.kamar, R.drawable.resto, R.drawable.surabaya, R.drawable.malang,
-        R.drawable.pesawat_garuda, R.drawable.pesawat_batik, R.drawable.pesawat_lion, R.drawable.pesawat_citilink,
-        R.drawable.pesawat_sriwijaya, R.drawable.pesawat_singapore, R.drawable.pesawat_airasia, R.drawable.pesawat_superair,
-        R.drawable.kereta_argo, R.drawable.kereta_eksekutif, R.drawable.kereta_ekonomi
+        R.drawable.logo_garuda, R.drawable.logo_batik, R.drawable.logo_lion, R.drawable.logo_citilink,
+        R.drawable.logo_sriwijaya, R.drawable.logo_singapore, R.drawable.logo_airasia, R.drawable.logo_superair,
+        R.drawable.logo_kai
     )
     fun tickets(kind: String) = ticketsByKind[kind.lowercase()].orEmpty()
     fun city(id: String) = cityById[id] ?: cities.first()
@@ -55,17 +55,15 @@ internal class Catalog(context: Context) {
         "vila" -> R.drawable.vila
         "hotel_kota" -> R.drawable.hotel_kota
         "pesawat_hero" -> R.drawable.pesawat_hero
-        "pesawat_garuda" -> R.drawable.pesawat_garuda
-        "pesawat_batik" -> R.drawable.pesawat_batik
-        "pesawat_lion" -> R.drawable.pesawat_lion
-        "pesawat_citilink" -> R.drawable.pesawat_citilink
-        "pesawat_sriwijaya" -> R.drawable.pesawat_sriwijaya
-        "pesawat_singapore" -> R.drawable.pesawat_singapore
-        "pesawat_airasia" -> R.drawable.pesawat_airasia
-        "pesawat_superair" -> R.drawable.pesawat_superair
-        "kereta_argo" -> R.drawable.kereta_argo
-        "kereta_eksekutif" -> R.drawable.kereta_eksekutif
-        "kereta_ekonomi" -> R.drawable.kereta_ekonomi
+        "logo_garuda" -> R.drawable.logo_garuda
+        "logo_batik" -> R.drawable.logo_batik
+        "logo_lion" -> R.drawable.logo_lion
+        "logo_citilink" -> R.drawable.logo_citilink
+        "logo_sriwijaya" -> R.drawable.logo_sriwijaya
+        "logo_singapore" -> R.drawable.logo_singapore
+        "logo_airasia" -> R.drawable.logo_airasia
+        "logo_superair" -> R.drawable.logo_superair
+        "logo_kai" -> R.drawable.logo_kai
         else -> R.drawable.gunung
     }
 }

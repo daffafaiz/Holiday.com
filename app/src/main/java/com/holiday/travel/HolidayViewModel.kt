@@ -166,6 +166,14 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateProfile(name: String, phone: String) { account.updateProfile(name.trim(), phone.trim()); refreshProfile() }
 
+    fun updateAvatar(path: String) {
+        val old = profile?.avatar.orEmpty()
+        account.setAvatar(path)
+        com.holiday.travel.ui.components.PhotoCache.evictFile(old)
+        if (path.isNotBlank()) com.holiday.travel.ui.components.PhotoCache.evictFile(path)
+        refreshProfile()
+    }
+
     fun logout() { account.logout(); draft = null; refreshProfile() }
 
     fun deleteAccount() {

@@ -1,6 +1,11 @@
 package com.holiday.travel.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -42,12 +47,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -88,14 +97,16 @@ import kotlinx.coroutines.delay
 internal fun SplashScreen(vm: HolidayViewModel, nav: NavController) {
     val context = LocalContext.current
     LaunchedEffect(Unit) {
-        // Preload seluruh foto katalog ke memori di Dispatchers.IO berbarengan dengan animasi splash
+        // Preload seluruh foto & logo katalog ke memori di Dispatchers.IO berbarengan dengan animasi lepas landas
         val warm = async { PhotoCache.preload(context.applicationContext, vm.catalog.allDrawableIds) }
-        delay(950)
+        delay(1850)
         warm.await()
-        if (!vm.onboarded) nav.navigate(Route.Onboarding) { popUpTo(Route.Splash) { inclusive = true } }
-        else {
+        if (vm.signedIn) {
             vm.remindTrips()
             nav.goHome(vm)
+        } else {
+            vm.finishOnboarding()
+            nav.navigate(Route.Login) { popUpTo(Route.Splash) { inclusive = true } }
         }
     }
     SplashContent()
@@ -104,28 +115,98 @@ internal fun SplashScreen(vm: HolidayViewModel, nav: NavController) {
 @Composable
 private fun SplashContent() {
     LightStatusIcons()
+    val still = com.holiday.travel.ui.components.LocalReduceMotion.current
+    val density = LocalDensity.current
+
+    // Tahap 1: Pesawat diam sejenak di tengah -> melesat lurus diagonal ke kanan atas searah moncong (45°)
+    val takeoff = remember { Animatable(if (still) 1f else 0f) }
+    // Tahap 2: Loading "Holiday.com" + "Memeriksa sesi..." muncul setelah pesawat lepas landas
+    val loadingAlpha = remember { Animatable(if (still) 1f else 0f) }
+
+    LaunchedEffect(still) {
+        if (still) return@LaunchedEffect
+        delay(320)
+        takeoff.animateTo(1f, tween(durationMillis = 720, easing = FastOutLinearInEasing))
+        loadingAlpha.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
+    }
+
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(HolidayColors.Brand, HolidayColors.Brand, HolidayColors.Deep)))) {
         Canvas(Modifier.fillMaxSize()) {
             val c = center
-            listOf(160f to .10f, 112f to .15f, 72f to .20f).forEach { (r, a) ->
-                drawCircle(Color.White.copy(alpha = a), radius = r * density, center = c, style = Stroke(1f * density))
+            listOf(160.dp to .10f, 112.dp to .15f, 72.dp to .20f).forEach { (r, a) ->
+                drawCircle(Color.White.copy(alpha = a), radius = r.toPx(), center = c, style = Stroke(1.dp.toPx()))
+            }
+            // Jejak garis awan lurus 45° searah moncong pesawat saat lepas landas ke kanan atas
+            val t = takeoff.value
+            if (!still && t in 0.02f..0.98f) {
+                val maxTravel = size.maxDimension * 0.62f
+                val headDist = t * maxTravel
+                val tailDist = (headDist - 150.dp.toPx()).coerceAtLeast(0f)
+                val invSqrt2 = 0.70710677f
+                val startPt = Offset(c.x + tailDist * invSqrt2, c.y - tailDist * invSqrt2)
+                val endPt = Offset(c.x + headDist * invSqrt2, c.y - headDist * invSqrt2)
+                drawLine(
+                    brush = Brush.linearGradient(
+                        listOf(Color.Transparent, Color.White.copy(alpha = (1f - t) * 0.72f)),
+                        start = startPt,
+                        end = endPt
+                    ),
+                    start = startPt,
+                    end = endPt,
+                    strokeWidth = 5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
             }
         }
-        val still = com.holiday.travel.ui.components.LocalReduceMotion.current
-        val pop = remember { androidx.compose.animation.core.Animatable(if (still) 1f else 0f) }
-        LaunchedEffect(Unit) { pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = .55f, stiffness = 220f)) }
-        Column(Modifier.align(Alignment.Center).padding(horizontal = Space.Page),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.Lg)) {
-            Box(Modifier.graphicsLayer { scaleX = .6f + .4f * pop.value; scaleY = scaleX; alpha = pop.value.coerceIn(0f, 1f);
-                    rotationZ = (1 - pop.value) * -20f }
-                .size(96.dp).clip(RoundedCornerShape(28.dp)).background(Color.White.copy(alpha = .15f))
-                .border(1.dp, Color.White.copy(alpha = .3f), RoundedCornerShape(28.dp)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Flight, null, tint = Color.White, modifier = Modifier.size(48.dp).offset(x = 2.dp).rotate(45f))
-            }
-            com.holiday.travel.ui.components.MaskRise("Holiday.com", MaterialTheme.typography.displaySmall, Color.White, delayMs = 250)
-            com.holiday.travel.ui.components.MaskRise("Memeriksa sesi...", MaterialTheme.typography.bodyMedium, Color.White.copy(alpha = .85f), delayMs = 450)
-            com.holiday.travel.ui.components.BouncingDots(Color.White, label = "Memeriksa sesi")
+
+        // Pesawat di tengah yang melesat lurus diagonal ke kanan atas (45° searah moncong)
+        val travelPx = with(density) { 420.dp.toPx() }
+        Box(
+            Modifier
+                .align(Alignment.Center)
+                .graphicsLayer {
+                    val t = takeoff.value
+                    val dist = t * travelPx
+                    // Gerak lurus diagonal kanan-atas tepat 45° sesuai arah moncong pesawat
+                    translationX = dist * 0.70710677f
+                    translationY = -dist * 0.70710677f
+                    val s = 1f + t * 0.28f
+                    scaleX = s
+                    scaleY = s
+                    alpha = (1f - (t - 0.72f).coerceAtLeast(0f) / 0.28f).coerceIn(0f, 1f)
+                }
+                .size(100.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(Color.White.copy(alpha = 0.16f))
+                .border(1.2.dp, Color.White.copy(alpha = 0.34f), RoundedCornerShape(28.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Filled.Flight,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(50.dp).offset(x = 2.dp).rotate(45f)
+            )
         }
+
+        // Fase loading muncul bersih di tengah setelah pesawat lepas landas
+        Column(
+            Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = Space.Page)
+                .graphicsLayer {
+                    alpha = loadingAlpha.value
+                    translationY = (1f - loadingAlpha.value) * 20f
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Space.Md)
+        ) {
+            Text("Holiday.com", style = MaterialTheme.typography.displaySmall, color = Color.White)
+            Text("Menyiapkan perjalananmu...", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .90f))
+            Spacer(Modifier.height(Space.Xs))
+            com.holiday.travel.ui.components.BouncingDots(Color.White, label = "Memuat")
+        }
+
         Canvas(Modifier.fillMaxWidth().height(176.dp).align(Alignment.BottomCenter)) {
             val sx = size.width / 390f
             val sy = size.height / 176f
@@ -197,10 +278,20 @@ internal fun LoginScreen(vm: HolidayViewModel, nav: NavController) {
                 else { vm.issueOtp(email, OtpPurpose.Login); nav.navigate(Route.Otp) }
             })
             Spacer(Modifier.height(Space.Xs))
-            HolidayButton("Lanjutkan dengan Google", { notice("Masuk dengan Google belum tersedia. Gunakan email.") },
-                kind = ButtonKind.Secondary, note = "Segera")
-            HolidayButton("Lanjutkan dengan Apple", { notice("Masuk dengan Apple belum tersedia. Gunakan email.") },
-                kind = ButtonKind.Secondary, note = "Segera")
+            HolidayButton(
+                "Lanjutkan dengan Google",
+                { notice("Masuk dengan Google segera hadir dengan Supabase Auth. Gunakan email untuk saat ini.") },
+                kind = ButtonKind.Secondary,
+                note = "Segera",
+                leading = { Image(painterResource(R.drawable.ic_google), null, Modifier.size(20.dp)) }
+            )
+            HolidayButton(
+                "Lanjutkan dengan Apple",
+                { notice("Masuk dengan Apple segera hadir dengan Supabase Auth. Gunakan email untuk saat ini.") },
+                kind = ButtonKind.Secondary,
+                note = "Segera",
+                leading = { Image(painterResource(R.drawable.ic_apple), null, Modifier.size(20.dp)) }
+            )
             HolidayButton("Lihat-lihat dulu", { vm.afterLogin = null; nav.goHome(vm) }, kind = ButtonKind.Secondary)
             Row(Modifier.fillMaxWidth().padding(bottom = Space.Xxl), horizontalArrangement = Arrangement.Center) {
                 TextLink("Syarat Layanan · Kebijakan Privasi", { legal = true }, style = MaterialTheme.typography.bodySmall)
