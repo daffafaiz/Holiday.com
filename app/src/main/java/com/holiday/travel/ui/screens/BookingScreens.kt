@@ -59,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -237,7 +238,9 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
             else s.data.forEach { rate -> RoomCard(rate, rate == selected) { chosen = rate.room?.code } }
         }
         SectionTitle("Ulasan tamu", style = MaterialTheme.typography.titleMedium)
-        val real = vm.reviewsFor(id)
+        val real by produceState(initialValue = emptyList<Pair<Int, String>>(), id, vm.revision) {
+            value = withContext(Dispatchers.IO) { vm.reviewsFor(id) }
+        }
         if (real.isNotEmpty()) real.take(3).forEach { (s, body) ->
             InfoCard("Skor $s/10 · Tamu Holiday.com", "“$body”", bodyStyle = MaterialTheme.typography.bodyMedium)
         } else {
@@ -306,6 +309,9 @@ internal fun BookerScreen(vm: HolidayViewModel, nav: NavController) {
     var errors by remember { mutableStateOf(mapOf<String, String>()) }
     var picker by remember { mutableIntStateOf(-1) }
     var busy by remember { mutableStateOf(false) }
+    val savedTravelers by produceState(initialValue = emptyList<com.holiday.travel.SavedTraveler>(), vm.owner) {
+        value = withContext(Dispatchers.IO) { vm.account.travelers() }
+    }
     val who = if (o.isHotel) "Tamu" else "Penumpang"
     Page(title = "Data Pemesan", onBack = { nav.popBackStack() }, gap = Space.Lg,
         sticky = {
@@ -354,7 +360,7 @@ internal fun BookerScreen(vm: HolidayViewModel, nav: NavController) {
         guests.indices.forEach { i ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("$who ${i + 1}", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink, modifier = Modifier.weight(1f))
-                if (vm.account.travelers().isNotEmpty()) SmallPill("Penumpang tersimpan") { picker = i }
+                if (savedTravelers.isNotEmpty()) SmallPill("Penumpang tersimpan") { picker = i }
             }
             if (i == 0 && same) Text(name.ifBlank { "Mengikuti nama pemesan" }, style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
             else LabeledField("Nama $who ${i + 1}".lowercase().replaceFirstChar { it.uppercase() }, guests[i], { guests[i] = it },
@@ -367,7 +373,7 @@ internal fun BookerScreen(vm: HolidayViewModel, nav: NavController) {
             Column(Modifier.padding(horizontal = Space.Page).padding(bottom = Space.Xxl).navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(Space.Sm)) {
                 SectionTitle("Penumpang tersimpan", style = MaterialTheme.typography.titleLarge)
-                vm.account.travelers().forEach { t ->
+                savedTravelers.forEach { t ->
                     InfoCard(t.name, "${t.idType} · lahir ${t.birthDate}", onClick = {
                         if (picker == 0) same = false
                         guests[picker] = t.name; picker = -1

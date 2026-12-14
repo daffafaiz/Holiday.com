@@ -70,7 +70,14 @@ internal class BookingStore(
     databaseName: String? = "reservations.db",
     private val clock: Clock = Clock.systemUTC()
 ) : SQLiteOpenHelper(context.applicationContext, databaseName, null, 2) {
-    override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
+    @Volatile private var nextExpiryAt: Long = 0L
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        db.setForeignKeyConstraintsEnabled(true)
+        if (databaseName != null) {
+            db.enableWriteAheadLogging()
+        }
+    }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE orders (
@@ -115,13 +122,32 @@ internal class BookingStore(
 
     private fun <T> transaction(block: SQLiteDatabase.() -> T): T {
         val db = writableDatabase
-        db.beginTransaction()
+        db.beginTransactionNonExclusive()
         try {
             db.expire()
             val result = db.block()
+            db.refreshNextExpiry()
             db.setTransactionSuccessful()
             return result
         } finally { db.endTransaction() }
+    }
+
+    /** Baca cepat tanpa write-lock atau fsync bila tidak ada pesanan yang jatuh tempo. */
+    private fun <T> read(block: SQLiteDatabase.() -> T): T {
+        if (clock.millis() >= nextExpiryAt) {
+            return transaction(block)
+        }
+        return readableDatabase.block()
+    }
+
+    private fun SQLiteDatabase.refreshNextExpiry() {
+        val minHeld = rows("SELECT MIN(deadline) FROM orders WHERE status='HELD'") {
+            if (it.isNull(0)) Long.MAX_VALUE else it.getLong(0)
+        }.firstOrNull() ?: Long.MAX_VALUE
+        val minConfirmed = rows("SELECT MIN(ends_at) FROM orders WHERE status='CONFIRMED'") {
+            if (it.isNull(0)) Long.MAX_VALUE else it.getLong(0)
+        }.firstOrNull() ?: Long.MAX_VALUE
+        nextExpiryAt = minOf(minHeld, minConfirmed)
     }
 
     private fun <T> SQLiteDatabase.rows(sql: String, vararg args: String, read: (Cursor) -> T): List<T> =
@@ -157,13 +183,32 @@ internal class BookingStore(
         require(o.units in 1..365 && o.end >= o.start && o.unitPrice > 0 && o.quantity > 0 && o.capacity > 0 && o.travelerCount > 0) { "Pilihan tanggal atau jumlah perjalanan tidak valid." }
     }
 
-    fun available(o: BookingOffer): Int = transaction {
+    fun available(o: BookingOffer): Int = read {
         validate(o)
         val needed = o.inventoryDays.groupingBy { it }.eachCount()
         needed.minOf { (slot, count) ->
             val (product, day) = slot
             val left = rows("SELECT total-held-booked FROM room_inventory WHERE product=? AND day=?", product, day.toString()) { it.getInt(0) }.firstOrNull()
             (left ?: o.capacity) / count
+        }
+    }
+
+    /** Ambil seluruh sisa stok terpakai sekaligus dalam 1 query untuk mempercepat kalender harga. */
+    fun inventorySnapshot(): Map<Pair<String, LocalDate>, Int> = read {
+        val map = HashMap<Pair<String, LocalDate>, Int>()
+        rawQuery("SELECT product, day, total-held-booked FROM room_inventory", null).use { c ->
+            while (c.moveToNext()) {
+                map[c.getString(0) to LocalDate.parse(c.getString(1))] = c.getInt(2)
+            }
+        }
+        map
+    }
+
+    fun availableFromSnapshot(o: BookingOffer, snapshot: Map<Pair<String, LocalDate>, Int>): Int {
+        validate(o)
+        val needed = o.inventoryDays.groupingBy { it }.eachCount()
+        return needed.minOf { (slot, count) ->
+            (snapshot[slot] ?: o.capacity) / count
         }
     }
 
@@ -182,7 +227,7 @@ internal class BookingStore(
         }
     }
 
-    fun previewPromo(code: String, subtotal: Long): Long = transaction { discount(code, subtotal) }
+    fun previewPromo(code: String, subtotal: Long): Long = read { discount(code, subtotal) }
 
     fun hold(owner: String, request: String, o: BookingOffer, contact: String, email: String, phone: String,
              travelers: List<String>, method: String, promo: String): String = transaction {
@@ -223,8 +268,8 @@ internal class BookingStore(
     }
 
     private fun SQLiteDatabase.find(owner: String,id: String) = rows("SELECT * FROM orders WHERE owner=? AND id=?",owner,id,read=::parse).firstOrNull()
-    fun get(owner: String,id: String) = transaction { find(owner,id) }
-    fun list(owner: String) = transaction { rows("SELECT * FROM orders WHERE owner=? ORDER BY start,created_at DESC",owner,read=::parse) }
+    fun get(owner: String,id: String) = read { find(owner,id) }
+    fun list(owner: String) = read { rows("SELECT * FROM orders WHERE owner=? ORDER BY start,created_at DESC",owner,read=::parse) }
 
     fun pay(owner: String,id: String): Boolean = transaction {
         val o = find(owner,id) ?: return@transaction false
@@ -276,11 +321,11 @@ internal class BookingStore(
         true
     }
 
-    fun refund(owner: String,id: String) = transaction {
+    fun refund(owner: String,id: String) = read {
         rows("SELECT r.amount,r.fee FROM refunds r JOIN orders o ON o.id=r.order_id WHERE o.owner=? AND o.id=?",owner,id) { it.getLong(0) to it.getLong(1) }.firstOrNull()
     }
 
-    fun events(owner: String,id: String? = null): List<LocalEvent> = transaction {
+    fun events(owner: String,id: String? = null): List<LocalEvent> = read {
         val where = if (id == null) "" else " AND o.id=?"
         val params = if (id == null) arrayOf(owner) else arrayOf(owner,id)
         rows("SELECT o.id,o.title,h.message,h.time,o.zone FROM orders o JOIN status_history h ON h.order_id=o.id WHERE owner=?" + where + " ORDER BY h.id DESC",*params) {
@@ -288,7 +333,7 @@ internal class BookingStore(
         }
     }
 
-    fun names(owner: String,id: String) = transaction {
+    fun names(owner: String,id: String) = read {
         rows("SELECT t.name FROM booking_travelers t JOIN orders o ON o.id=t.order_id WHERE o.owner=? AND o.id=? ORDER BY t.rowid",owner,id) { it.getString(0) }
     }
 
@@ -301,13 +346,13 @@ internal class BookingStore(
         }
     }
 
-    fun reviews(owner: String) = transaction {
+    fun reviews(owner: String) = read {
         rows("SELECT r.order_id,o.title,r.score,r.body,r.photo FROM reviews r JOIN orders o ON o.id=r.order_id WHERE o.owner=? ORDER BY r.rowid DESC",owner) {
             LocalReview(it.getString(0),it.getString(1),it.getInt(2),it.getString(3),it.getString(4))
         }
     }
 
-    fun productReviews(product: String) = transaction {
+    fun productReviews(product: String) = read {
         rows("""SELECT r.score,r.body FROM reviews r JOIN orders o ON o.id=r.order_id
             WHERE o.product=? OR substr(o.product,1,length(?)+1)=? || ':' ORDER BY r.rowid DESC""", product,product,product) {
             it.getInt(0) to it.getString(1)

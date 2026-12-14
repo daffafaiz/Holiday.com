@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -36,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -69,6 +71,7 @@ import com.holiday.travel.ui.components.HolidayButton
 import com.holiday.travel.ui.components.HolidayCard
 import com.holiday.travel.ui.components.InfoCard
 import com.holiday.travel.ui.components.LabeledField
+import com.holiday.travel.ui.components.LazyPage
 import com.holiday.travel.ui.components.Page
 import com.holiday.travel.ui.components.Photo
 import com.holiday.travel.ui.components.PillTabs
@@ -86,6 +89,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 internal fun tone(status: String) = when (status) {
@@ -110,16 +115,21 @@ internal fun OrdersScreen(vm: HolidayViewModel, nav: NavController) {
     if (!vm.signedIn) return SignInPrompt("Pesanan", "Masuk untuk melihat pesanan, voucher, dan status refund.", vm, nav, "pesanan")
     var tab by rememberSaveable { mutableStateOf("Aktif") }
     var attempt by remember { mutableIntStateOf(0) }
-    var state by remember { mutableStateOf<Load<List<LocalOrder>>>(Load.Loading) }
+    var state by remember {
+        mutableStateOf<Load<List<LocalOrder>>>(if (vm.ordersWarm) Load.Ready(vm.ordersCache) else Load.Loading)
+    }
     LaunchedEffect(vm.revision, attempt) {
         state = try { Load.Ready(vm.loadOrders()) } catch (e: CancellationException) { throw e }
         catch (e: Exception) { Load.Failed(e.message ?: "Pesanan tidak terbaca.") }
     }
-    Page(title = "Pesanan") {
-        PillTabs(listOf("Aktif", "Selesai", "Dibatalkan"), tab, { tab = it })
+    val monthFmt = remember { DateTimeFormatter.ofPattern("MMMM yyyy", indo) }
+    LazyPage(title = "Pesanan") {
+        item(key = "tabs") {
+            PillTabs(listOf("Aktif", "Selesai", "Dibatalkan"), tab, { tab = it })
+        }
         when (val s = state) {
-            Load.Loading -> SkeletonList(animate = !vm.motionReduced)
-            is Load.Failed -> ErrorState("Pesanan belum bisa dimuat", s.message, { attempt++ })
+            Load.Loading -> item(key = "loading") { SkeletonList(animate = !vm.motionReduced) }
+            is Load.Failed -> item(key = "failed") { ErrorState("Pesanan belum bisa dimuat", s.message, { attempt++ }) }
             is Load.Ready -> {
                 val shown = s.data.filter {
                     when (tab) {
@@ -129,14 +139,16 @@ internal fun OrdersScreen(vm: HolidayViewModel, nav: NavController) {
                     }
                 }
                 if (shown.isEmpty()) {
-                    if (tab == "Aktif") EmptyState("Belum ada pesanan", "Pesanan berikutnya akan muncul di sini, lengkap dengan voucher yang bisa dibuka tanpa internet.",
-                        "Jelajahi hotel", { nav.openTab(Tab.Explore) }, R.drawable.pantai)
-                    else Text(if (tab == "Selesai") "Belum ada perjalanan yang selesai." else "Tidak ada pesanan yang dibatalkan.",
-                        style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
+                    item(key = "empty-$tab") {
+                        if (tab == "Aktif") EmptyState("Belum ada pesanan", "Pesanan berikutnya akan muncul di sini, lengkap dengan voucher yang bisa dibuka tanpa internet.",
+                            "Jelajahi hotel", { nav.openTab(Tab.Explore) }, R.drawable.pantai)
+                        else Text(if (tab == "Selesai") "Belum ada perjalanan yang selesai." else "Tidak ada pesanan yang dibatalkan.",
+                            style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
+                    }
                 } else {
-                    shown.groupBy { it.start.format(DateTimeFormatter.ofPattern("MMMM yyyy", indo)) }.forEach { (month, list) ->
-                        SectionTitle(month.replaceFirstChar { it.uppercase() })
-                        list.forEach { o ->
+                    shown.groupBy { it.start.format(monthFmt) }.forEach { (month, list) ->
+                        item(key = "month-$month") { SectionTitle(month.replaceFirstChar { it.uppercase() }) }
+                        items(list, key = { it.id }) { o ->
                             OrderCard(
                                 o = o,
                                 onClick = { nav.navigate(Route.order(o.id)) },
@@ -146,7 +158,9 @@ internal fun OrdersScreen(vm: HolidayViewModel, nav: NavController) {
                             )
                         }
                     }
-                    Callout("Rencanakan perjalanan berikutnya", "Cari hotel") { nav.openTab(Tab.Explore) }
+                    item(key = "callout") {
+                        Callout("Rencanakan perjalanan berikutnya", "Cari hotel") { nav.openTab(Tab.Explore) }
+                    }
                 }
             }
         }
@@ -203,7 +217,12 @@ internal fun OrderDetailScreen(vm: HolidayViewModel, nav: NavController, id: Str
         }
         return
     }
-    val events = vm.events(id)
+    val events by produceState(initialValue = emptyList<com.holiday.travel.LocalEvent>(), id, vm.revision) {
+        value = withContext(Dispatchers.IO) { vm.events(id) }
+    }
+    val refund by produceState<Pair<Long, Long>?>(initialValue = null, id, vm.revision) {
+        value = withContext(Dispatchers.IO) { vm.refund(id) }
+    }
     val hotel = o.kind.equals("hotel", true)
     val canCancel = o.status in setOf("HELD", "CONFIRMED")
     val canReview = hotel && o.status == "COMPLETED" && !vm.reviewed(id)
@@ -234,7 +253,7 @@ internal fun OrderDetailScreen(vm: HolidayViewModel, nav: NavController, id: Str
             }
         }
         InfoCard("Total pembayaran", money(o.total) + " · " + o.method + if (o.discount > 0) " · Potongan ${o.promo} ${money(o.discount)}" else "")
-        vm.refund(id)?.let { (amount, fee) -> InfoCard("Refund", "${money(amount)} dikembalikan · biaya ${money(fee)}") }
+        refund?.let { (amount, fee) -> InfoCard("Refund", "${money(amount)} dikembalikan · biaya ${money(fee)}") }
         if (canReview) HolidayButton("Beri ulasan", { nav.navigate(Route.review(id)) }, kind = ButtonKind.Primary)
         HolidayButton("Pusat bantuan", { nav.navigate(Route.help(id)) }, kind = ButtonKind.Secondary)
         if (canCancel) HolidayButton(if (o.status == "HELD") "Batalkan tagihan" else "Batalkan pesanan", { nav.navigate(Route.cancel(id)) },
@@ -385,20 +404,30 @@ private fun PhotoSource(icon: androidx.compose.ui.graphics.vector.ImageVector, l
 
 @Composable
 internal fun NotificationsScreen(vm: HolidayViewModel, nav: NavController) {
-    val events = vm.events()
-    Page(title = "Notifikasi", onBack = { nav.popBackStack() }, footer = {
+    val events by produceState(initialValue = emptyList<com.holiday.travel.LocalEvent>(), vm.revision) {
+        value = withContext(Dispatchers.IO) { vm.events().take(30) }
+    }
+    LazyPage(title = "Notifikasi", onBack = { nav.popBackStack() }, footer = {
         Callout("Lihat pembaruan perjalanan Anda", "Buka Pesanan") { nav.openTab(Tab.Orders) }
     }) {
-        if (vm.preference("promo")) HolidayCard(color = HolidayColors.PromoSoft) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-                Tag("PROMO", Tone.PromoSolid)
-                Text("Kode LIBURAN10 & TERBANG15", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
+        if (vm.preference("promo")) {
+            item(key = "promo") {
+                HolidayCard(color = HolidayColors.PromoSoft) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
+                        Tag("PROMO", Tone.PromoSolid)
+                        Text("Kode LIBURAN10 & TERBANG15", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
+                    }
+                    Text("Potongan hingga 15% (maks. Rp200.000). Masukkan kode saat pembayaran.", style = MaterialTheme.typography.bodySmall, color = HolidayColors.OnPromoSoft)
+                }
             }
-            Text("Potongan hingga 15% (maks. Rp200.000). Masukkan kode saat pembayaran.", style = MaterialTheme.typography.bodySmall, color = HolidayColors.OnPromoSoft)
         }
-        if (events.isEmpty()) Text("Belum ada notifikasi. Kabar pembayaran, voucher, dan refund akan muncul di sini.",
-            style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
-        events.take(30).forEach { e ->
+        if (events.isEmpty()) {
+            item(key = "empty") {
+                Text("Belum ada notifikasi. Kabar pembayaran, voucher, dan refund akan muncul di sini.",
+                    style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
+            }
+        }
+        items(events, key = { "${it.orderId}-${it.time}-${it.message}" }) { e ->
             InfoCard(e.message, "${e.title} · ${clock(e.time, e.zone)}", onClick = { nav.navigate(Route.order(e.orderId)) })
         }
     }

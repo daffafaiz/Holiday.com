@@ -21,8 +21,27 @@ internal class Catalog(context: Context) {
     val airports = raw.getJSONArray("airports").objects()
     val stations = raw.getJSONArray("stations").objects()
     val reviews = raw.getJSONArray("reviews").objects()
-    fun tickets(kind: String) = raw.getJSONObject("tickets").getJSONArray(kind.lowercase()).objects()
-    fun city(id: String) = cities.first { it.getString("id") == id }
+    private val cityById = cities.associateBy { it.getString("id") }
+    private val hotelById = hotels.associateBy { it.getString("id") }
+    private val hotelCountMap = hotels.groupingBy { it.getString("k") }.eachCount()
+    val popularHotels = hotels.sortedByDescending { it.getInt("ul") }.take(4)
+    val popularCities = cities.filter { (hotelCountMap[it.getString("id")] ?: 0) > 0 }
+    private val ticketsByKind: Map<String, List<JSONObject>> = mapOf(
+        "pesawat" to raw.getJSONObject("tickets").getJSONArray("pesawat").objects(),
+        "kereta" to raw.getJSONObject("tickets").getJSONArray("kereta").objects(),
+    )
+    val allDrawableIds = listOf(
+        R.drawable.sawah, R.drawable.pantai, R.drawable.pesawat_hero, R.drawable.candi,
+        R.drawable.gunung, R.drawable.kota, R.drawable.kolam, R.drawable.vila,
+        R.drawable.hotel_kota, R.drawable.kamar, R.drawable.resto, R.drawable.surabaya, R.drawable.malang,
+        R.drawable.pesawat_garuda, R.drawable.pesawat_batik, R.drawable.pesawat_lion, R.drawable.pesawat_citilink,
+        R.drawable.pesawat_sriwijaya, R.drawable.pesawat_singapore, R.drawable.pesawat_airasia, R.drawable.pesawat_superair,
+        R.drawable.kereta_argo, R.drawable.kereta_eksekutif, R.drawable.kereta_ekonomi
+    )
+    fun tickets(kind: String) = ticketsByKind[kind.lowercase()].orEmpty()
+    fun city(id: String) = cityById[id] ?: cities.first()
+    fun hotelById(id: String) = hotelById[id]
+    fun hotelCount(cityId: String) = hotelCountMap[cityId] ?: 0
     fun picture(scene: String) = when (scene) {
         "laut" -> R.drawable.pantai
         "kolam" -> R.drawable.kolam

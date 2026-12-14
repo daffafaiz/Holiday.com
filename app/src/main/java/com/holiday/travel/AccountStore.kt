@@ -23,7 +23,10 @@ data class SavedTraveler(val id: String, val name: String, val birthDate: String
 data class HelpRequest(val orderId: String, val message: String, val createdAt: Long)
 
 private class AccountDb(context: Context) : SQLiteOpenHelper(context, "accounts.db", null, 1) {
-    override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
+    override fun onConfigure(db: SQLiteDatabase) {
+        db.setForeignKeyConstraintsEnabled(true)
+        db.enableWriteAheadLogging()
+    }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE users(id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, phone TEXT NOT NULL, avatar TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE TABLE sessions(token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL)")
@@ -41,6 +44,9 @@ class AccountStore(private val context: Context) {
     private val settings = context.getSharedPreferences("holiday_account_session", Context.MODE_PRIVATE)
     private val random = SecureRandom()
     private var cachedToken: String? = null
+    @Volatile private var cachedProfile: AccountProfile? = null
+    @Volatile private var profileLoaded: Boolean = false
+    private fun invalidateProfile() { profileLoaded = false; cachedProfile = null }
     private val key: SecretKey by lazy {
         val name = "holiday.private.v1"
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -73,10 +79,21 @@ class AccountStore(private val context: Context) {
         set(value) { settings.edit().putBoolean("onboarded", value).apply() }
     val current: AccountProfile?
         get() {
-            val token = tokenHash() ?: return null
-            return db.rawQuery("SELECT u.id,u.name,u.email,u.phone,u.avatar FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires>?", arrayOf(token,System.currentTimeMillis().toString())).use {
-                if (it.moveToFirst()) AccountProfile(it.getString(0),it.getString(1),it.getString(2),it.getString(3),it.getString(4)) else null
+            if (profileLoaded) return cachedProfile
+            val token = tokenHash() ?: run {
+                cachedProfile = null
+                profileLoaded = true
+                return null
             }
+            val found = handle.readableDatabase.rawQuery(
+                "SELECT u.id,u.name,u.email,u.phone,u.avatar FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires>?",
+                arrayOf(token, System.currentTimeMillis().toString())
+            ).use {
+                if (it.moveToFirst()) AccountProfile(it.getString(0), it.getString(1), it.getString(2), it.getString(3), it.getString(4)) else null
+            }
+            cachedProfile = found
+            profileLoaded = true
+            return found
         }
     val userId: String? get() = current?.id
     val name: String get() = current?.name.orEmpty()
@@ -100,18 +117,22 @@ class AccountStore(private val context: Context) {
         } finally { db.endTransaction() }
         settings.edit().putString("token", encrypted).apply()
         cachedToken = digest
+        invalidateProfile()
     }
 
     fun updateProfile(fullName: String, phone: String) {
         db.execSQL("UPDATE users SET name=?,phone=? WHERE id=?", arrayOf(fullName,phone,requireNotNull(userId)))
+        invalidateProfile()
     }
     internal fun updateEmail(verifiedEmail: String) {
         db.execSQL("UPDATE users SET email=? WHERE id=?", arrayOf(verifiedEmail.trim().lowercase(Locale.ROOT),requireNotNull(userId)))
+        invalidateProfile()
     }
     fun setAvatar(path: String) {
         val profile = requireNotNull(current)
         db.execSQL("UPDATE users SET avatar=? WHERE id=?", arrayOf(path, profile.id))
         if(profile.avatar != path && profile.avatar.isNotEmpty()) File(profile.avatar).delete()
+        invalidateProfile()
     }
     fun logout() {
         tokenHash()?.let { db.delete("sessions","token_hash=?", arrayOf(it)) }
@@ -119,6 +140,7 @@ class AccountStore(private val context: Context) {
     }
     private fun clearSession() {
         cachedToken = null
+        invalidateProfile()
         settings.edit().remove("token").apply()
     }
     fun delete() {

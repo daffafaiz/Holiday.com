@@ -1,13 +1,7 @@
 package com.holiday.travel.ui.components
 
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,9 +10,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +26,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -52,7 +48,6 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -71,13 +67,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -138,7 +132,7 @@ fun TitleRow(title: String, onBack: (() -> Unit)? = null, subtitle: String? = nu
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
         if (onBack != null) CircleIconButton(Icons.Outlined.ChevronLeft, "Kembali", onBack)
         Column(Modifier.weight(1f)) {
-            MaskRise(title, MaterialTheme.typography.headlineLarge, HolidayColors.Ink, Modifier.semantics { heading() })
+            Text(title, style = MaterialTheme.typography.headlineLarge, color = HolidayColors.Ink, modifier = Modifier.semantics { heading() })
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
         }
         trailing?.invoke()
@@ -146,8 +140,7 @@ fun TitleRow(title: String, onBack: (() -> Unit)? = null, subtitle: String? = nu
 }
 
 /**
- * Kerangka halaman: logo, judul, isi bergulir, lalu `footer` menempel di dasar isi
- * (mt-auto di desain). `sticky` berada di luar area gulir, misalnya bar total harga.
+ * Kerangka halaman ringan tanpa `BoxWithConstraints` subcomposition agar transisi menu instan.
  */
 @Composable
 fun Page(
@@ -162,25 +155,86 @@ fun Page(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     DarkStatusIcons()
+    val navInset = LocalNavInset.current
     Column(Modifier.fillMaxSize().background(HolidayColors.Background).imePadding()) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
-            val minHeight = maxHeight
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(min = minHeight)
-                        .then(if (sticky == null) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(horizontal = Space.Page).padding(top = Space.Lg, bottom = Space.Xxl + LocalNavInset.current),
-                    verticalArrangement = Arrangement.spacedBy(gap)
-                ) {
-                    if (brand) BrandMark(Modifier.align(Alignment.CenterHorizontally))
-                    if (title != null) TitleRow(title, onBack, subtitle, trailing)
-                    content()
-                    if (footer != null) {
-                        Spacer(Modifier.weight(1f))
-                        Column(verticalArrangement = Arrangement.spacedBy(Space.Lg), content = footer)
-                    }
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .then(if (sticky == null && footer == null) Modifier.navigationBarsPadding() else Modifier)
+                .padding(horizontal = Space.Page)
+                .padding(top = Space.Lg, bottom = if (footer == null) Space.Xxl + navInset else Space.Lg),
+            verticalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            if (brand) BrandMark(Modifier.align(Alignment.CenterHorizontally))
+            if (title != null) TitleRow(title, onBack, subtitle, trailing)
+            content()
+        }
+        if (footer != null) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(HolidayColors.Background)
+                    .then(if (sticky == null) Modifier.navigationBarsPadding() else Modifier)
+                    .padding(horizontal = Space.Page)
+                    .padding(top = Space.Sm, bottom = Space.Lg + navInset),
+                verticalArrangement = Arrangement.spacedBy(Space.Sm),
+                content = footer
+            )
+        }
+        sticky?.invoke()
+    }
+}
+
+/** Kerangka halaman berbasis `LazyColumn` untuk daftar panjang (Hasil Pencarian, Pesanan, Tersimpan). */
+@Composable
+fun LazyPage(
+    title: String? = null,
+    onBack: (() -> Unit)? = null,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    brand: Boolean = true,
+    gap: Dp = Space.Md,
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
+    sticky: (@Composable () -> Unit)? = null,
+    content: LazyListScope.() -> Unit,
+) {
+    DarkStatusIcons()
+    val navInset = LocalNavInset.current
+    Column(Modifier.fillMaxSize().background(HolidayColors.Background).imePadding()) {
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth().statusBarsPadding(),
+            contentPadding = PaddingValues(
+                start = Space.Page,
+                end = Space.Page,
+                top = Space.Lg,
+                bottom = if (footer == null && sticky == null) Space.Xxl + navInset + 16.dp else Space.Lg
+            ),
+            verticalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            if (brand) {
+                item(key = "_brand") {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { BrandMark() }
                 }
             }
+            if (title != null) {
+                item(key = "_title") { TitleRow(title, onBack, subtitle, trailing) }
+            }
+            content()
+        }
+        if (footer != null) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(HolidayColors.Background)
+                    .then(if (sticky == null) Modifier.navigationBarsPadding() else Modifier)
+                    .padding(horizontal = Space.Page)
+                    .padding(top = Space.Sm, bottom = Space.Lg + navInset),
+                verticalArrangement = Arrangement.spacedBy(Space.Sm),
+                content = footer
+            )
         }
         sticky?.invoke()
     }
@@ -300,7 +354,17 @@ fun Callout(title: String, link: String, modifier: Modifier = Modifier, onLink: 
 
 @Composable
 fun Photo(@DrawableRes id: Int, description: String?, modifier: Modifier = Modifier) {
-    Image(painterResource(id), description, modifier, contentScale = ContentScale.Crop)
+    val context = LocalContext.current
+    val cached = PhotoCache.peek(id)
+    val bitmap by produceState(initialValue = cached, key1 = id) {
+        if (value == null) value = PhotoCache.load(context.applicationContext, id)
+    }
+    val bmp = bitmap
+    if (bmp != null) {
+        Image(bitmap = bmp, contentDescription = description, modifier = modifier, contentScale = ContentScale.Crop)
+    } else {
+        Box(modifier.background(HolidayColors.SurfaceLow))
+    }
 }
 
 // ---------- Isian ----------

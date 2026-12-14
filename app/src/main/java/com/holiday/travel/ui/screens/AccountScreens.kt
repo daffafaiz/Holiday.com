@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -58,6 +60,7 @@ import com.holiday.travel.ui.components.HolidayButton
 import com.holiday.travel.ui.components.HolidayCard
 import com.holiday.travel.ui.components.InfoCard
 import com.holiday.travel.ui.components.LabeledField
+import com.holiday.travel.ui.components.LazyPage
 import com.holiday.travel.ui.components.Page
 import com.holiday.travel.ui.components.Photo
 import com.holiday.travel.ui.components.PillTabs
@@ -71,37 +74,47 @@ import com.holiday.travel.ui.theme.Radius
 import com.holiday.travel.ui.theme.Space
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // ---------- HL-17 Tersimpan ----------
 
 @Composable
 internal fun SavedScreen(vm: HolidayViewModel, nav: NavController) {
     val notice = rememberNotice()
-    @Suppress("UNUSED_VARIABLE") val rev = vm.revision
     var tab by rememberSaveable { mutableStateOf("Hotel") }
-    val hotels = vm.savedIds().mapNotNull(vm::hotel)
-    val byCity = hotels.groupBy { it.getString("k") }
-    Page(title = "Tersimpan", footer = {
+    val savedIds = vm.savedIdsCache
+    val hotels = remember(savedIds) { savedIds.mapNotNull(vm::hotel) }
+    val byCity = remember(hotels) { hotels.groupBy { it.getString("k") } }
+    LazyPage(title = "Tersimpan", footer = {
         Callout("Temukan penginapan untuk disimpan", "Jelajahi hotel") { nav.openTab(Tab.Explore) }
     }) {
-        PillTabs(listOf("Hotel", "Destinasi"), tab, { tab = it })
-        if (hotels.isEmpty()) Text("Belum ada yang disimpan. Ketuk ikon hati di halaman hotel untuk menyimpannya di sini.",
-            style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
-        if (tab == "Hotel") byCity.forEach { (city, list) ->
-            InfoCard("Daftar ${vm.catalog.city(city).displayName}", "${list.size} hotel tersimpan")
-            list.forEach { h ->
-                Box(Modifier.fillMaxWidth().height(144.dp).clip(Radius.Xl)) {
-                    Photo(vm.catalog.picture(h.getString("s")), h.displayName, Modifier.fillMaxWidth().height(144.dp))
-                    Box(Modifier.align(Alignment.TopEnd).padding(Space.Md).size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .95f))
-                        .clickable(role = Role.Button) { vm.toggleSaved(h.code); notice("Dihapus dari Tersimpan") }
-                        .semantics { contentDescription = "Hapus ${h.displayName} dari tersimpan" }, contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Favorite, null, tint = HolidayColors.Error)
-                    }
-                }
-                InfoCard(h.displayName, "${h.getString("area")} · ${score(h.getDouble("sk"))} · mulai ${money(hotelNightPrice(h, vm.search.start))}/malam",
-                    onClick = { nav.navigate(Route.hotel(h.code)) })
+        item(key = "tabs") { PillTabs(listOf("Hotel", "Destinasi"), tab, { tab = it }) }
+        if (hotels.isEmpty()) {
+            item(key = "empty") {
+                Text("Belum ada yang disimpan. Ketuk ikon hati di halaman hotel untuk menyimpannya di sini.",
+                    style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
             }
-        } else byCity.keys.forEach { city ->
+        }
+        if (tab == "Hotel") byCity.forEach { (city, list) ->
+            item(key = "city-header-$city") {
+                InfoCard("Daftar ${vm.catalog.city(city).displayName}", "${list.size} hotel tersimpan")
+            }
+            items(list, key = { it.code }) { h ->
+                Column(verticalArrangement = Arrangement.spacedBy(Space.Sm)) {
+                    Box(Modifier.fillMaxWidth().height(144.dp).clip(Radius.Xl)) {
+                        Photo(vm.catalog.picture(h.getString("s")), h.displayName, Modifier.fillMaxWidth().height(144.dp))
+                        Box(Modifier.align(Alignment.TopEnd).padding(Space.Md).size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .95f))
+                            .clickable(role = Role.Button) { vm.toggleSaved(h.code); notice("Dihapus dari Tersimpan") }
+                            .semantics { contentDescription = "Hapus ${h.displayName} dari tersimpan" }, contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Favorite, null, tint = HolidayColors.Error)
+                        }
+                    }
+                    InfoCard(h.displayName, "${h.getString("area")} · ${score(h.getDouble("sk"))} · mulai ${money(hotelNightPrice(h, vm.search.start))}/malam",
+                        onClick = { nav.navigate(Route.hotel(h.code)) })
+                }
+            }
+        } else items(byCity.keys.toList(), key = { "dest-$it" }) { city ->
             val c = vm.catalog.city(city)
             InfoCard(c.displayName, "${c.getString("p")} · ${byCity[city]!!.size} hotel tersimpan · ${vm.hotelsIn(city)} penginapan", onClick = {
                 vm.commitSearch(vm.search.copy(kind = "Hotel", city = city, hotelId = "")); nav.navigate(Route.Results)
@@ -142,7 +155,9 @@ private fun MenuCard(title: String, body: String, onClick: () -> Unit) = InfoCar
 
 @Composable
 internal fun MyReviewsScreen(vm: HolidayViewModel, nav: NavController) {
-    val list = vm.owner?.let { vm.bookings.reviews(it) }.orEmpty()
+    val list by produceState(initialValue = emptyList<com.holiday.travel.LocalReview>(), vm.owner, vm.revision) {
+        value = withContext(Dispatchers.IO) { vm.owner?.let { vm.bookings.reviews(it) }.orEmpty() }
+    }
     Page(title = "Ulasan saya", onBack = { nav.popBackStack() }) {
         if (list.isEmpty()) Text("Belum ada ulasan. Setelah menginap selesai, buka pesanan lalu pilih Beri ulasan.",
             style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
@@ -194,7 +209,9 @@ private val birthFmt = DateTimeFormatter.ofPattern("dd/MM/yyyy")
 internal fun TravelersScreen(vm: HolidayViewModel, nav: NavController) {
     val notice = rememberNotice()
     var version by remember { mutableIntStateOf(0) }
-    val list = remember(version) { vm.account.travelers() }
+    val list by produceState(initialValue = emptyList<SavedTraveler>(), version) {
+        value = withContext(Dispatchers.IO) { vm.account.travelers() }
+    }
     var editing by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
     var birth by rememberSaveable { mutableStateOf("") }
@@ -335,8 +352,10 @@ internal fun HelpScreen(vm: HolidayViewModel, nav: NavController, orderId: Strin
     var error by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     var version by remember { mutableIntStateOf(0) }
-    val orders = vm.owner?.let { vm.bookings.list(it) }.orEmpty()
-    val requests = remember(version) { vm.account.requests() }
+    val orders = vm.ordersCache
+    val requests by produceState(initialValue = emptyList<com.holiday.travel.HelpRequest>(), version) {
+        value = withContext(Dispatchers.IO) { vm.account.requests() }
+    }
     val shown = faq.filter { (q, a) -> query.isBlank() || q.contains(query, true) || a.contains(query, true) }
     Page(title = "Pusat bantuan", onBack = { nav.popBackStack() }, footer = {
         HolidayButton("Kirim tiket bantuan", {
@@ -368,8 +387,8 @@ internal fun HelpScreen(vm: HolidayViewModel, nav: NavController, orderId: Strin
 
 @Composable
 internal fun LogoutScreen(vm: HolidayViewModel, nav: NavController) {
-    val soon = vm.owner?.let { vm.bookings.list(it) }.orEmpty().firstOrNull {
-        it.status == "CONFIRMED" && it.start <= LocalDate.now().plusDays(1)
+    val soon = remember(vm.ordersCache) {
+        vm.ordersCache.firstOrNull { it.status == "CONFIRMED" && it.start <= LocalDate.now().plusDays(1) }
     }
     Page(title = "Keluar dari akun?", onBack = { nav.popBackStack() }, footer = {
         HolidayButton("Ya, keluar", { vm.logout(); nav.goHome() }, kind = ButtonKind.Danger)

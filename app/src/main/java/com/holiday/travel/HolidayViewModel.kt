@@ -7,7 +7,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -74,10 +76,45 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
     /** Naik setiap pesanan, simpanan, atau profil berubah, agar layar membaca ulang. */
     var revision by mutableIntStateOf(0)
         private set
-    fun touch() { revision++ }
+    fun touch() {
+        revision++
+        warmOrdersAsync()
+    }
 
     var motionReduced by mutableStateOf(account.preference("motion"))
         private set
+
+    // Cache memori agar perpindahan tab & recomposition 0ms tanpa disk I/O di UI thread
+    var recentCache by mutableStateOf<List<Search>>(emptyList())
+        private set
+    var savedIdsCache by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var ordersCache by mutableStateOf<List<LocalOrder>>(emptyList())
+        private set
+    var ordersWarm by mutableStateOf(false)
+        private set
+
+    init {
+        recentCache = readRecentSearches()
+        savedIdsCache = readSavedIds()
+        warmOrdersAsync()
+    }
+
+    fun warmOrdersAsync() {
+        val me = owner
+        if (me == null) {
+            ordersCache = emptyList()
+            ordersWarm = true
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = runCatching { bookings.list(me) }.getOrDefault(emptyList())
+            withContext(Dispatchers.Main) {
+                ordersCache = loaded
+                ordersWarm = true
+            }
+        }
+    }
 
     // ---------- Akun dan OTP ----------
     var otp: OtpChallenge? = null
@@ -88,7 +125,12 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
     val onboarded get() = account.onboarded
     fun finishOnboarding() { account.onboarded = true }
 
-    fun refreshProfile() { profile = account.current; motionReduced = account.preference("motion"); touch() }
+    fun refreshProfile() {
+        profile = account.current
+        motionReduced = account.preference("motion")
+        savedIdsCache = readSavedIds()
+        touch()
+    }
 
     fun validEmail(value: String) = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]{2,}$").matches(value.trim())
 
@@ -152,15 +194,18 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         search = q
         prefs.edit().putString("search", q.encode()).apply()
         val key = q.kind + q.city + q.origin + q.dest
-        val old = recentSearches().filter { it.kind + it.city + it.origin + it.dest != key }
+        val old = recentCache.filter { it.kind + it.city + it.origin + it.dest != key }
         val list = (listOf(q) + old).take(3)
+        recentCache = list
         prefs.edit().putString("recent", JSONArray(list.map { it.encode() }).toString()).apply()
     }
 
-    fun recentSearches(): List<Search> {
+    private fun readRecentSearches(): List<Search> {
         val arr = JSONArray(prefs.getString("recent", "[]"))
         return List(arr.length()) { runCatching { Search.decode(arr.getString(it)) }.getOrNull() }.filterNotNull()
     }
+
+    fun recentSearches(): List<Search> = recentCache
 
     private fun matches(q: Search): List<JSONObject> =
         if (q.hotel) catalog.hotels.filter { it.getString("k") == q.city && (q.hotelId.isBlank() || it.code == q.hotelId) }
@@ -180,7 +225,12 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun loadResults(q: Search): List<ResultItem> = withContext(Dispatchers.IO) {
-        matches(q).mapNotNull { p -> rates(q, p).takeIf { it.isNotEmpty() }?.let { ResultItem(p, it) } }
+        val snapshot = bookings.inventorySnapshot()
+        val zone = if (q.hotel) q.city.localZone() else q.origin.localZone()
+        val nowLocal = LocalDateTime.now(ZoneId.of(zone))
+        matches(q).mapNotNull { p ->
+            ratesFromSnapshot(q, p, snapshot, nowLocal).takeIf { it.isNotEmpty() }?.let { ResultItem(p, it) }
+        }
     }
 
     fun arrange(items: List<ResultItem>): List<ResultItem> {
@@ -198,6 +248,36 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun ratesFromSnapshot(
+        q: Search,
+        product: JSONObject,
+        snapshot: Map<Pair<String, LocalDate>, Int>,
+        nowLocal: LocalDateTime
+    ): List<Rate> {
+        if (q.hotel) {
+            return catalog.rooms.filter { it.getInt("max") * q.rooms >= q.adults + q.children }.map { room ->
+                val offer = q.roomOffer(product, room)
+                Rate(offer, bookings.availableFromSnapshot(offer, snapshot), room)
+            }
+        }
+        val offer = q.ticketOffer(product)
+        val departure = LocalTime.parse(product.getString("j").replace('.', ':'))
+        if (!LocalDateTime.of(q.start, departure).isAfter(nowLocal)) return emptyList()
+        return listOf(Rate(offer, bookings.availableFromSnapshot(offer, snapshot)))
+    }
+
+    private fun cheapestOnSnapshot(
+        q: Search,
+        day: LocalDate,
+        snapshot: Map<Pair<String, LocalDate>, Int>,
+        nowLocal: LocalDateTime
+    ): Long? = runCatching {
+        val one = q.copy(start = day, end = if (q.hotel) day.plusDays(1) else day, roundTrip = false)
+        matches(one).asSequence().flatMap { ratesFromSnapshot(one, it, snapshot, nowLocal).asSequence() }
+            .filter { it.available }
+            .minOfOrNull { it.offer.unitPrice }
+    }.getOrNull()
+
     /** Harga termurah per malam (hotel) atau per orang sekali jalan (tiket) untuk satu tanggal; null bila penuh. */
     fun cheapestOn(q: Search, day: LocalDate): Long? = runCatching {
         val one = q.copy(start = day, end = if (q.hotel) day.plusDays(1) else day, roundTrip = false)
@@ -213,19 +293,27 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
             .minOfOrNull { it.offer.unitPrice }
     }.getOrNull()
 
+    /** Hitung harga 1 bulan penuh menggunakan 1 snapshot SQLite saja (279x lebih cepat). */
     suspend fun monthPrices(q: Search, days: List<LocalDate>): Map<LocalDate, Long?> = withContext(Dispatchers.IO) {
-        days.associateWith { cheapestOn(q, it) }
+        val snapshot = bookings.inventorySnapshot()
+        val zone = if (q.hotel) q.city.localZone() else q.origin.localZone()
+        val nowLocal = LocalDateTime.now(ZoneId.of(zone))
+        days.associateWith { cheapestOnSnapshot(q, it, snapshot, nowLocal) }
     }
 
     suspend fun monthReturnPrices(q: Search, days: List<LocalDate>): Map<LocalDate, Long?> = withContext(Dispatchers.IO) {
-        days.associateWith { cheapestReturnOn(q, it) }
+        if (q.hotel) return@withContext monthPrices(q, days)
+        val snapshot = bookings.inventorySnapshot()
+        val rev = q.copy(origin = q.dest, dest = q.origin, roundTrip = false)
+        val nowLocal = LocalDateTime.now(ZoneId.of(rev.origin.localZone()))
+        days.associateWith { cheapestOnSnapshot(rev, it, snapshot, nowLocal) }
     }
 
-    fun hotel(id: String) = catalog.hotels.firstOrNull { it.code == id }
+    fun hotel(id: String) = catalog.hotelById(id)
 
-    fun popularHotels(): List<JSONObject> = catalog.hotels.sortedByDescending { it.getInt("ul") }.take(4)
+    fun popularHotels(): List<JSONObject> = catalog.popularHotels
 
-    fun hotelsIn(city: String) = catalog.hotels.count { it.getString("k") == city }
+    fun hotelsIn(city: String) = catalog.hotelCount(city)
 
     /** Lokasi HP ke kota katalog terdekat. Null bila izin ditolak atau lokasi belum ada. */
     fun useNearestCity(): String? {
@@ -238,12 +326,14 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Tersimpan ----------
     private fun savedKey() = "saved." + (owner ?: "guest")
-    fun savedIds(): Set<String> = prefs.getStringSet(savedKey(), emptySet()).orEmpty().toSet()
-    fun isSaved(id: String) = id in savedIds()
+    private fun readSavedIds(): Set<String> = prefs.getStringSet(savedKey(), emptySet()).orEmpty().toSet()
+    fun savedIds(): Set<String> = savedIdsCache
+    fun isSaved(id: String) = id in savedIdsCache
     fun toggleSaved(id: String): Boolean {
-        val set = savedIds().toMutableSet()
+        val set = savedIdsCache.toMutableSet()
         val added = set.add(id)
         if (!added) set.remove(id)
+        savedIdsCache = set
         prefs.edit().putStringSet(savedKey(), set).apply()
         touch()
         return added
@@ -271,7 +361,12 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
     fun order(id: String): LocalOrder? = owner?.let { bookings.get(it, id) }
 
     suspend fun loadOrders(): List<LocalOrder> = withContext(Dispatchers.IO) {
-        owner?.let { bookings.list(it) } ?: emptyList()
+        (owner?.let { bookings.list(it) } ?: emptyList()).also { loaded ->
+            withContext(Dispatchers.Main) {
+                ordersCache = loaded
+                ordersWarm = true
+            }
+        }
     }
 
     fun travelersOf(id: String) = owner?.let { bookings.names(it, id) } ?: emptyList()

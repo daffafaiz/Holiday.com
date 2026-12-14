@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -67,6 +68,7 @@ import com.holiday.travel.ui.components.HolidayCard
 import com.holiday.travel.ui.components.LabeledField
 import com.holiday.travel.ui.components.Page
 import com.holiday.travel.ui.components.Photo
+import com.holiday.travel.ui.components.PhotoCache
 import com.holiday.travel.ui.components.TextLink
 import com.holiday.travel.ui.components.mmss
 import com.holiday.travel.ui.components.rememberNotice
@@ -77,15 +79,19 @@ import com.holiday.travel.ui.theme.MonoLarge
 import com.holiday.travel.ui.theme.MonoSmall
 import com.holiday.travel.ui.theme.Radius
 import com.holiday.travel.ui.theme.Space
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 
 // ---------- HL-01 Splash ----------
 
 @Composable
 internal fun SplashScreen(vm: HolidayViewModel, nav: NavController) {
+    val context = LocalContext.current
     LaunchedEffect(Unit) {
-        // Jeda agar animasi masuk logo selesai; sesi sudah dibaca saat ViewModel dibuat.
-        delay(1400)
+        // Preload seluruh foto katalog ke memori di Dispatchers.IO berbarengan dengan animasi splash
+        val warm = async { PhotoCache.preload(context.applicationContext, vm.catalog.allDrawableIds) }
+        delay(950)
+        warm.await()
         if (!vm.onboarded) nav.navigate(Route.Onboarding) { popUpTo(Route.Splash) { inclusive = true } }
         else {
             vm.remindTrips()

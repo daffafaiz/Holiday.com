@@ -89,7 +89,10 @@ internal fun HolidayApp(vm: HolidayViewModel = viewModel()) {
     val tab = Tab.entries.firstOrNull { it.route == route } ?: if (route == Route.Results || route == Route.Map) Tab.Explore else null
     val still = vm.motionReduced
     val haze = remember { HazeState() }
-    val ease = tween<IntOffset>(320, easing = FastOutSlowInEasing)
+    val tabRoutes = remember { Tab.entries.map { it.route }.toSet() }
+    val pushEase = remember { tween<IntOffset>(210, easing = FastOutSlowInEasing) }
+    val fadeFast = remember { tween<Float>(130) }
+    val fadeOutFast = remember { tween<Float>(90) }
     CompositionLocalProvider(LocalSnackbar provides snack, LocalReduceMotion provides still,
         LocalNavInset provides if (tab != null) 98.dp else 0.dp) {
         Scaffold(
@@ -102,12 +105,36 @@ internal fun HolidayApp(vm: HolidayViewModel = viewModel()) {
               NavHost(
                   nav, startDestination = Route.Splash,
                   modifier = Modifier.fillMaxSize(),
-                // Maju: layar baru masuk dari kanan; mundur: layar lama keluar ke kanan.
-                enterTransition = { if (still) EnterTransition.None else slideInHorizontally(ease) { it / 4 } + fadeIn(tween(260)) },
-                exitTransition = { if (still) ExitTransition.None else slideOutHorizontally(ease) { -it / 8 } + fadeOut(tween(200)) },
-                popEnterTransition = { if (still) EnterTransition.None else slideInHorizontally(ease) { -it / 8 } + fadeIn(tween(260)) },
-                popExitTransition = { if (still) ExitTransition.None else slideOutHorizontally(ease) { it / 4 } + fadeOut(tween(200)) },
-            ) {
+                  // Pindah antar tab bawah pakai crossfade ringan 130ms agar instan & tidak patah; detail pakai slide 210ms.
+                  enterTransition = {
+                      when {
+                          still -> EnterTransition.None
+                          initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes -> fadeIn(fadeFast)
+                          else -> slideInHorizontally(pushEase) { it / 5 } + fadeIn(tween(170))
+                      }
+                  },
+                  exitTransition = {
+                      when {
+                          still -> ExitTransition.None
+                          initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes -> fadeOut(fadeOutFast)
+                          else -> slideOutHorizontally(pushEase) { -it / 10 } + fadeOut(tween(130))
+                      }
+                  },
+                  popEnterTransition = {
+                      when {
+                          still -> EnterTransition.None
+                          initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes -> fadeIn(fadeFast)
+                          else -> slideInHorizontally(pushEase) { -it / 10 } + fadeIn(tween(170))
+                      }
+                  },
+                  popExitTransition = {
+                      when {
+                          still -> ExitTransition.None
+                          initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes -> fadeOut(fadeOutFast)
+                          else -> slideOutHorizontally(pushEase) { it / 5 } + fadeOut(tween(130))
+                      }
+                  },
+              ) {
                 composable(Route.Splash) { SplashScreen(vm, nav) }
                 composable(Route.Onboarding) { OnboardingScreen(vm, nav) }
                 composable(Route.Login) { LoginScreen(vm, nav) }

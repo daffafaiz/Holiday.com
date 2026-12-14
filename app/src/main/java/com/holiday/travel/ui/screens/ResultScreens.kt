@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
@@ -81,6 +82,7 @@ import com.holiday.travel.ui.components.EmptyState
 import com.holiday.travel.ui.components.ErrorState
 import com.holiday.travel.ui.components.HolidayButton
 import com.holiday.travel.ui.components.HolidayCard
+import com.holiday.travel.ui.components.LazyPage
 import com.holiday.travel.ui.components.Page
 import com.holiday.travel.ui.components.Photo
 import com.holiday.travel.ui.components.ScoreBadge
@@ -141,43 +143,59 @@ internal fun ResultsScreen(vm: HolidayViewModel, nav: NavController) {
     val (state, retry) = rememberResults(vm)
     val nearby = rememberNearby(vm)
     var sheet by remember { mutableStateOf<String?>(null) }
-    Page(title = if (state is Load.Loading) "Memuat hasil pencarian" else "Hasil Pencarian", onBack = { nav.popBackStack() }) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(vm.summary(), style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted, modifier = Modifier.weight(1f))
-            Text("Termasuk pajak", style = MaterialTheme.typography.labelSmall, color = HolidayColors.Success)
+    val arranged = remember(state, vm.filters, vm.sort) {
+        (state as? Load.Ready)?.data?.let { vm.arrange(it) }.orEmpty()
+    }
+    LazyPage(title = if (state is Load.Loading) "Memuat hasil pencarian" else "Hasil Pencarian", onBack = { nav.popBackStack() }) {
+        item(key = "summary") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(vm.summary(), style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted, modifier = Modifier.weight(1f))
+                Text("Termasuk pajak", style = MaterialTheme.typography.labelSmall, color = HolidayColors.Success)
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-            val f = vm.filters.count
-            SmallPill(if (f > 0) "Filter ($f)" else "Filter", Modifier.weight(1f)) { sheet = "filter" }
-            SmallPill("Urutkan", Modifier.weight(1f)) { sheet = "sort" }
-            if (q.hotel) SmallPill("Peta", Modifier.weight(1f)) { nav.navigate(Route.Map) }
+        item(key = "controls") {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
+                val f = vm.filters.count
+                SmallPill(if (f > 0) "Filter ($f)" else "Filter", Modifier.weight(1f)) { sheet = "filter" }
+                SmallPill("Urutkan", Modifier.weight(1f)) { sheet = "sort" }
+                if (q.hotel) SmallPill("Peta", Modifier.weight(1f)) { nav.navigate(Route.Map) }
+            }
         }
         if (q.hotel) {
-            val count = (state as? Load.Ready)?.data?.let { vm.arrange(it).size }
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Radius.Xl).background(HolidayColors.Mist.copy(alpha = .7f))
-                .clickable(role = Role.Button, onClick = nearby).padding(horizontal = Space.Md, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-                Icon(Icons.Outlined.MyLocation, null, tint = HolidayColors.Brand, modifier = Modifier.size(18.dp))
-                Text("Tampilkan hotel di sekitar saya", style = MaterialTheme.typography.labelMedium, color = HolidayColors.OnMist,
-                    modifier = Modifier.weight(1f))
-                if (count != null) Text("$count hasil", style = MaterialTheme.typography.bodySmall, color = HolidayColors.Deep)
+            item(key = "nearby") {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
+                    val count = if (state is Load.Ready) arranged.size else null
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Radius.Xl).background(HolidayColors.Mist.copy(alpha = .7f))
+                        .clickable(role = Role.Button, onClick = nearby).padding(horizontal = Space.Md, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
+                        Icon(Icons.Outlined.MyLocation, null, tint = HolidayColors.Brand, modifier = Modifier.size(18.dp))
+                        Text("Tampilkan hotel di sekitar saya", style = MaterialTheme.typography.labelMedium, color = HolidayColors.OnMist,
+                            modifier = Modifier.weight(1f))
+                        if (count != null) Text("$count hasil", style = MaterialTheme.typography.bodySmall, color = HolidayColors.Deep)
+                    }
+                    vm.nearbyNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted) }
+                }
             }
-            vm.nearbyNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted) }
         }
         when (state) {
-            Load.Loading -> SkeletonList(animate = !vm.motionReduced)
-            is Load.Failed -> ErrorState("Hasil belum bisa dimuat", "Periksa koneksi lalu coba lagi untuk memuat hasil pencarian. (${state.message})",
-                retry, "Buka pencarian") { nav.openTab(Tab.Explore) }
+            Load.Loading -> item(key = "loading") { SkeletonList(animate = !vm.motionReduced) }
+            is Load.Failed -> item(key = "failed") {
+                ErrorState("Hasil belum bisa dimuat", "Periksa koneksi lalu coba lagi untuk memuat hasil pencarian. (${state.message})",
+                    retry, "Buka pencarian") { nav.openTab(Tab.Explore) }
+            }
             is Load.Ready -> {
-                val items = vm.arrange(state.data)
                 when {
-                    state.data.isEmpty() -> EmptyState("Tidak ada yang tersedia",
-                        if (q.hotel) "Semua kamar di tanggal ini penuh atau tidak muat untuk ${q.adults + q.children} tamu. Coba tanggal atau kota lain."
-                        else "Jadwal di tanggal ini sudah lewat atau penuh. Coba tanggal lain.",
-                        "Ubah pencarian", { nav.popBackStack() })
-                    items.isEmpty() -> EmptyState("Tidak ada yang cocok dengan filter", "${state.data.size} hasil tersembunyi oleh filter.",
-                        "Hapus filter", { vm.filters = com.holiday.travel.Filters() })
-                    else -> items.forEach { item ->
+                    state.data.isEmpty() -> item(key = "empty") {
+                        EmptyState("Tidak ada yang tersedia",
+                            if (q.hotel) "Semua kamar di tanggal ini penuh atau tidak muat untuk ${q.adults + q.children} tamu. Coba tanggal atau kota lain."
+                            else "Jadwal di tanggal ini sudah lewat atau penuh. Coba tanggal lain.",
+                            "Ubah pencarian", { nav.popBackStack() })
+                    }
+                    arranged.isEmpty() -> item(key = "filteredEmpty") {
+                        EmptyState("Tidak ada yang cocok dengan filter", "${state.data.size} hasil tersembunyi oleh filter.",
+                            "Hapus filter", { vm.filters = com.holiday.travel.Filters() })
+                    }
+                    else -> items(arranged, key = { it.product.code }) { item ->
                         if (item.product.isHotel) HotelResultCard(vm, item) { nav.navigate(Route.hotel(item.product.code)) }
                         else TicketResultCard(vm, item) {
                             val rate = item.best
