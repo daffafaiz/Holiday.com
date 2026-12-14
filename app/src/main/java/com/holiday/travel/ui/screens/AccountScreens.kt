@@ -85,7 +85,9 @@ import com.holiday.travel.ui.components.ProfileAvatar
 import com.holiday.travel.ui.components.SectionTitle
 import com.holiday.travel.ui.components.SelectField
 import com.holiday.travel.ui.components.Tab
+import com.holiday.travel.ui.components.Tag
 import com.holiday.travel.ui.components.TextLink
+import com.holiday.travel.ui.components.Tone
 import com.holiday.travel.ui.components.rememberNotice
 import com.holiday.travel.ui.theme.HolidayColors
 import com.holiday.travel.ui.theme.Radius
@@ -158,12 +160,21 @@ internal fun AccountScreen(vm: HolidayViewModel, nav: NavController) {
             HolidayCard(onClick = { nav.navigate(Route.EditProfile) }) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
                     ProfileAvatar(p.name, p.avatar, size = 56.dp, contentDescriptionLabel = "Foto profil ${p.name}")
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(p.name, style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
+                            Text(p.name, style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
+                            if (p.isAdmin) Tag(p.roleLabel, Tone.PromoSolid)
+                        }
                         Text("${p.email} · Ubah profil", style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
                     }
                     Icon(Icons.Outlined.ChevronRight, null, tint = HolidayColors.InkMuted)
                 }
+            }
+            if (p.isAdmin) {
+                InfoCard(
+                    "Panel Super Admin",
+                    "Akses administrator aktif · ${vm.catalog.hotels.size} hotel, ${vm.catalog.tickets("Pesawat").size} penerbangan, ${vm.catalog.tickets("Kereta").size} kereta terdaftar di katalog · 3 akun uji coba siap pakai."
+                )
             }
             MenuCard("Penumpang tersimpan", "Kelola data penumpang") { nav.navigate(Route.Travelers) }
             MenuCard("Ulasan saya", "Riwayat ulasan") { nav.navigate("ulasan-saya") }

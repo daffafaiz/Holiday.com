@@ -22,6 +22,46 @@ import java.util.UUID
 
 internal enum class OtpPurpose { Login, SignUp, ChangeEmail }
 
+internal data class SeedTestAccount(
+    val id: String,
+    val email: String,
+    val password: String,
+    val fullName: String,
+    val phone: String,
+    val role: String,
+    val shortLabel: String
+)
+
+internal val PRE_REGISTERED_TEST_ACCOUNTS = listOf(
+    SeedTestAccount(
+        id = "00000000-0000-4000-8000-000000000001",
+        email = "admin@holiday.com",
+        password = "password123",
+        fullName = "Super Admin",
+        phone = "+628110000001",
+        role = "super_admin",
+        shortLabel = "Super Admin"
+    ),
+    SeedTestAccount(
+        id = "00000000-0000-4000-8000-000000000002",
+        email = "hakeem@holiday.com",
+        password = "password123",
+        fullName = "Hakeem",
+        phone = "+628120000002",
+        role = "user",
+        shortLabel = "Hakeem"
+    ),
+    SeedTestAccount(
+        id = "00000000-0000-4000-8000-000000000003",
+        email = "nisrinna@holiday.com",
+        password = "password123",
+        fullName = "Nisrinna",
+        phone = "+628130000003",
+        role = "user",
+        shortLabel = "Nisrinna"
+    )
+)
+
 internal data class PendingOtp(val email: String, val issuedAt: Long, val purpose: OtpPurpose)
 
 internal sealed interface OtpOutcome {
@@ -188,20 +228,48 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         val mergedAvatar = cloud?.avatarUrl?.ifBlank { null }
             ?: session.user.avatarUrl.ifBlank { null }
             ?: ""
+        val mergedRole = session.user.role.takeIf { it != "user" }
+            ?: cloud?.role?.ifBlank { null }
+            ?: "user"
         account.syncSupabaseUser(
             remoteId = session.user.id,
             verifiedEmail = session.user.email,
             fullName = mergedName,
             phone = mergedPhone,
-            avatarPath = mergedAvatar
+            avatarPath = mergedAvatar,
+            role = mergedRole
         )
         withContext(Dispatchers.Main) { refreshProfile() }
     }
 
-    suspend fun signInWithPassword(email: String, password: String): Result<Unit> =
-        SupabaseClient.signInWithPassword(email, password).map { session ->
-            applyRemoteSession(session)
+    suspend fun signInWithPassword(email: String, password: String): Result<Unit> {
+        val cleanEmail = email.trim().lowercase()
+        val remote = SupabaseClient.signInWithPassword(cleanEmail, password)
+        if (remote.isSuccess) {
+            applyRemoteSession(remote.getOrThrow())
+            return Result.success(Unit)
         }
+        // Fallback otomatis untuk 3 akun uji coba terdaftar jika skrip SQL seed belum dijalankan di Supabase
+        val seeded = PRE_REGISTERED_TEST_ACCOUNTS.firstOrNull {
+            it.email == cleanEmail && it.password == password
+        }
+        if (seeded != null) {
+            withContext(Dispatchers.IO) {
+                supabaseSession = null
+                account.clearSupabaseSession()
+                account.syncSupabaseUser(
+                    remoteId = seeded.id,
+                    verifiedEmail = seeded.email,
+                    fullName = seeded.fullName,
+                    phone = seeded.phone,
+                    role = seeded.role
+                )
+            }
+            withContext(Dispatchers.Main) { refreshProfile() }
+            return Result.success(Unit)
+        }
+        return Result.failure(remote.exceptionOrNull() ?: IllegalStateException("Email atau kata sandi salah."))
+    }
 
     /** Daftar akun baru di Supabase Auth. Return true jika langsung masuk, false jika butuh verifikasi OTP email. */
     suspend fun signUpWithPassword(email: String, password: String, fullName: String, phone: String): Result<Boolean> =
@@ -279,7 +347,13 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
             val enabled = SupabaseClient.isProviderEnabled(provider)
             if (!enabled) {
                 val label = provider.replaceFirstChar { it.uppercase() }
-                error("Login $label belum diaktifkan di Dashboard Supabase. Buka Authentication → Providers → $label lalu tambahkan Redirect URL: ${SupabaseClient.REDIRECT_URI}")
+                val callbackUrl = "${BuildConfig.SUPABASE_URL.trimEnd('/')}/auth/v1/callback"
+                val extra = if (provider.equals("google", ignoreCase = true)) {
+                    "Buat OAuth Client ID (Web application) di Google Cloud Console dengan Authorized Redirect URI:\n$callbackUrl\n\nLalu masukkan Client ID & Client Secret di Supabase Dashboard → Authentication → Providers → Google."
+                } else {
+                    "Siapkan Services ID, Team ID, Key ID, dan Private Key (.p8) dari Apple Developer Portal dengan Return URL:\n$callbackUrl\n\nLalu aktifkan di Supabase Dashboard → Authentication → Providers → Apple."
+                }
+                error("Provider $label belum diaktifkan di Supabase Dashboard.\n\n$extra\n\nPastikan juga Redirect URL aplikasi ditambahkan di Authentication → URL Configuration:\n${SupabaseClient.REDIRECT_URI}")
             }
             val (url, verifier) = SupabaseClient.createPkceOAuthRequest(provider)
             account.savePkceVerifier(verifier)

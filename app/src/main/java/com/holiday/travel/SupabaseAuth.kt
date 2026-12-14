@@ -19,7 +19,8 @@ internal data class SupabaseUser(
     val email: String,
     val fullName: String,
     val phone: String,
-    val avatarUrl: String
+    val avatarUrl: String,
+    val role: String = "user"
 )
 
 internal data class SupabaseSession(
@@ -42,7 +43,8 @@ internal data class CloudProfile(
     val email: String,
     val fullName: String,
     val phone: String,
-    val avatarUrl: String
+    val avatarUrl: String,
+    val role: String = "user"
 )
 
 /**
@@ -258,7 +260,7 @@ internal object SupabaseClient {
             requireConfigured()
             val raw = requestRaw(
                 "GET",
-                "/rest/v1/profiles?id=eq.$userId&select=id,email,full_name,phone,avatar_url&limit=1",
+                "/rest/v1/profiles?id=eq.$userId&select=id,email,full_name,phone,avatar_url,role&limit=1",
                 accessToken = accessToken
             )
             val arr = JSONArray(raw.ifBlank { "[]" })
@@ -269,7 +271,8 @@ internal object SupabaseClient {
                 email = o.optString("email"),
                 fullName = o.optString("full_name"),
                 phone = o.optString("phone"),
-                avatarUrl = o.optString("avatar_url")
+                avatarUrl = o.optString("avatar_url"),
+                role = o.optString("role").ifBlank { "user" }
             )
         }.getOrNull()
     }
@@ -438,12 +441,16 @@ internal object SupabaseClient {
 
     private fun parseUser(userObj: JSONObject): SupabaseUser {
         val meta = userObj.optJSONObject("user_metadata")
+        // PENTING: Role otorisasi HANYA dibaca dari app_metadata (server-only), bukan user_metadata!
+        val appMeta = userObj.optJSONObject("app_metadata")
+        val role = appMeta?.optString("role").orEmpty().ifBlank { "user" }
         return SupabaseUser(
             id = userObj.getString("id"),
             email = userObj.optString("email"),
             fullName = meta?.optString("full_name").orEmpty().ifBlank { meta?.optString("name").orEmpty() },
             phone = meta?.optString("phone").orEmpty().ifBlank { userObj.optString("phone") },
-            avatarUrl = meta?.optString("avatar_url").orEmpty().ifBlank { meta?.optString("picture").orEmpty() }
+            avatarUrl = meta?.optString("avatar_url").orEmpty().ifBlank { meta?.optString("picture").orEmpty() },
+            role = role
         )
     }
 

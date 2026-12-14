@@ -56,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -105,16 +106,46 @@ fun rememberNotice(): (String) -> Unit {
 // ---------- Merek dan kepala layar ----------
 
 @Composable
-fun BrandMark(modifier: Modifier = Modifier, inverse: Boolean = false, large: Boolean = false) {
-    Row(modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
+fun BrandMark(
+    modifier: Modifier = Modifier,
+    inverse: Boolean = false,
+    large: Boolean = false,
+    animated: Boolean = false,
+    active: Boolean = true,
+    repeatIntervalMs: Long = 0L
+) {
+    var replayCount by remember { mutableIntStateOf(0) }
+    val style = if (large) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
+    val tint = if (inverse) Color.White else HolidayColors.Ink
+    Row(
+        modifier
+            .then(
+                if (animated) Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { replayCount++ } else Modifier
+            )
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.Sm)
+    ) {
         Box(Modifier.size(if (large) 32.dp else 24.dp).clip(Radius.Sm)
             .background(if (inverse) HolidayColors.Deep else HolidayColors.Brand), contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.Flight, null, tint = Color.White,
                 modifier = Modifier.size(if (large) 18.dp else 14.dp).offset(x = 1.dp).rotate(45f))
         }
-        Text("Holiday.com", style = if (large) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-            color = if (inverse) Color.White else HolidayColors.Ink)
+        if (animated) {
+            LetterFlipText(
+                text = "Holiday.com",
+                style = style,
+                color = tint,
+                active = active,
+                repeatIntervalMs = repeatIntervalMs,
+                replayTrigger = replayCount
+            )
+        } else {
+            Text("Holiday.com", style = style, color = tint)
+        }
     }
 }
 

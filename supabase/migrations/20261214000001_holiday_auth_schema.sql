@@ -19,9 +19,23 @@ create table if not exists public.profiles (
     full_name text not null default '',
     phone text not null default '',
     avatar_url text not null default '',
+    role text not null default 'user' check (role in ('user', 'admin', 'super_admin')),
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
 );
+
+alter table public.profiles
+    add column if not exists role text not null default 'user';
+
+do $$
+begin
+    if not exists (
+        select 1 from pg_constraint where conname = 'profiles_role_check'
+    ) then
+        alter table public.profiles
+            add constraint profiles_role_check check (role in ('user', 'admin', 'super_admin'));
+    end if;
+end $$;
 
 -- 3. Tabel pesanan cloud (sinkronisasi pesanan terkonfirmasi/riwayat)
 create table if not exists public.orders (
@@ -89,33 +103,42 @@ alter table public.orders enable row level security;
 alter table public.saved_travelers enable row level security;
 alter table public.reviews enable row level security;
 
--- 8. Policies: public.profiles (hanya pemilik akun)
+-- 8. Policies: public.profiles (pemilik akun + akses baca untuk super_admin/admin via app_metadata JWT)
 drop policy if exists "profiles_select_own" on public.profiles;
 create policy "profiles_select_own" on public.profiles
     for select to authenticated
-    using ((select auth.uid()) = id);
+    using (
+        (select auth.uid()) = id
+        or coalesce((select auth.jwt() -> 'app_metadata' ->> 'role'), '') in ('admin', 'super_admin')
+    );
 
 drop policy if exists "profiles_insert_own" on public.profiles;
 create policy "profiles_insert_own" on public.profiles
     for insert to authenticated
-    with check ((select auth.uid()) = id);
+    with check ((select auth.uid()) = id and role = 'user');
 
 drop policy if exists "profiles_update_own" on public.profiles;
 create policy "profiles_update_own" on public.profiles
     for update to authenticated
     using ((select auth.uid()) = id)
-    with check ((select auth.uid()) = id);
+    with check (
+        (select auth.uid()) = id
+        and role = (select p.role from public.profiles p where p.id = (select auth.uid()))
+    );
 
 drop policy if exists "profiles_delete_own" on public.profiles;
 create policy "profiles_delete_own" on public.profiles
     for delete to authenticated
     using ((select auth.uid()) = id);
 
--- 9. Policies: public.orders (hanya pemilik akun)
+-- 9. Policies: public.orders (pemilik akun + akses baca untuk super_admin/admin)
 drop policy if exists "orders_select_own" on public.orders;
 create policy "orders_select_own" on public.orders
     for select to authenticated
-    using ((select auth.uid()) = user_id);
+    using (
+        (select auth.uid()) = user_id
+        or coalesce((select auth.jwt() -> 'app_metadata' ->> 'role'), '') in ('admin', 'super_admin')
+    );
 
 drop policy if exists "orders_insert_own" on public.orders;
 create policy "orders_insert_own" on public.orders
@@ -174,16 +197,26 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+    assigned_role text;
 begin
-    insert into public.profiles (id, email, full_name, phone)
+    -- PENTING: Role otorisasi HANYA diambil dari raw_app_meta_data (server-only), bukan raw_user_meta_data!
+    assigned_role := coalesce(new.raw_app_meta_data ->> 'role', 'user');
+    if assigned_role not in ('user', 'admin', 'super_admin') then
+        assigned_role := 'user';
+    end if;
+
+    insert into public.profiles (id, email, full_name, phone, role)
     values (
         new.id,
         coalesce(new.email, ''),
         coalesce(new.raw_user_meta_data ->> 'full_name', ''),
-        coalesce(new.raw_user_meta_data ->> 'phone', '')
+        coalesce(new.raw_user_meta_data ->> 'phone', ''),
+        assigned_role
     )
     on conflict (id) do update
         set email = excluded.email,
+            role = excluded.role,
             updated_at = now();
     return new;
 end;

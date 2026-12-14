@@ -3,6 +3,7 @@ package com.holiday.travel.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -113,6 +116,175 @@ fun MaskRise(text: String, style: TextStyle, color: Color, modifier: Modifier = 
         text, style = style, color = color,
         modifier = modifier.clipToBounds().graphicsLayer { translationY = (1 - p.value) * size.height; alpha = .2f + .8f * p.value }
     )
+}
+
+/**
+ * Animasi **3D Letter Flip** GPU-only (0 recomposition sepanjang animasi!).
+ * Setiap huruf berputar halus pada sumbu X (`rotationX`) bergelombang satu per satu.
+ * Mendukung animasi masuk (`-90° -> 0°`) serta gelombang flip periodik (`repeatIntervalMs > 0`).
+ */
+@Composable
+fun LetterFlipText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    play: Boolean = true,
+    active: Boolean = true,
+    delayMs: Long = 0L,
+    staggerMs: Int = 42,
+    charDurationMs: Int = 380,
+    repeatIntervalMs: Long = 0L,
+    replayTrigger: Int = 0
+) {
+    val still = LocalReduceMotion.current
+    val density = LocalDensity.current.density
+    val chars = remember(text) { text.toList() }
+    val totalEntranceMs = remember(chars.size, staggerMs, charDurationMs) {
+        ((chars.size - 1).coerceAtLeast(0) * staggerMs + charDurationMs).coerceAtLeast(1)
+    }
+    val waveCharMs = 440
+    val totalWaveMs = remember(chars.size, staggerMs) {
+        ((chars.size - 1).coerceAtLeast(0) * staggerMs + waveCharMs).coerceAtLeast(1)
+    }
+
+    // 0f..totalEntranceMs untuk flip masuk (-90° -> 0°)
+    val introClock = remember(text) { Animatable(if (still) totalEntranceMs.toFloat() else 0f) }
+    // 0f..totalWaveMs untuk gelombang flip 360° berkala (0f = diam)
+    val waveClock = remember(text) { Animatable(0f) }
+
+    LaunchedEffect(text, play, still) {
+        if (still) {
+            introClock.snapTo(totalEntranceMs.toFloat())
+            return@LaunchedEffect
+        }
+        if (!play) {
+            introClock.snapTo(0f)
+            return@LaunchedEffect
+        }
+        introClock.snapTo(0f)
+        if (delayMs > 0L) delay(delayMs)
+        introClock.animateTo(
+            targetValue = totalEntranceMs.toFloat(),
+            animationSpec = tween(durationMillis = totalEntranceMs, easing = LinearEasing)
+        )
+    }
+
+    LaunchedEffect(text, active, still, repeatIntervalMs, replayTrigger) {
+        if (still) {
+            waveClock.snapTo(0f)
+            return@LaunchedEffect
+        }
+        if (replayTrigger > 0) {
+            waveClock.snapTo(0f)
+            waveClock.animateTo(
+                targetValue = totalWaveMs.toFloat(),
+                animationSpec = tween(durationMillis = totalWaveMs, easing = LinearEasing)
+            )
+            waveClock.snapTo(0f)
+        }
+        if (repeatIntervalMs <= 0L || !active) return@LaunchedEffect
+        while (true) {
+            delay(repeatIntervalMs)
+            waveClock.snapTo(0f)
+            waveClock.animateTo(
+                targetValue = totalWaveMs.toFloat(),
+                animationSpec = tween(durationMillis = totalWaveMs, easing = LinearEasing)
+            )
+            waveClock.snapTo(0f)
+        }
+    }
+
+    Row(
+        modifier = modifier.semantics(mergeDescendants = true) { contentDescription = text },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        chars.forEachIndexed { index, ch ->
+            val startAt = index * staggerMs.toFloat()
+            Text(
+                text = ch.toString(),
+                style = style,
+                color = color,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.graphicsLayer {
+                    if (still) return@graphicsLayer
+                    val introU = ((introClock.value - startAt) / charDurationMs.toFloat()).coerceIn(0f, 1f)
+                    val easedIntro = FastOutSlowInEasing.transform(introU)
+                    val introRotX = -90f * (1f - easedIntro)
+
+                    val wClock = waveClock.value
+                    val waveRotX = if (wClock > 0f) {
+                        val wu = ((wClock - startAt) / waveCharMs.toFloat()).coerceIn(0f, 1f)
+                        if (wu <= 0f || wu >= 1f) 0f
+                        else FastOutSlowInEasing.transform(wu) * 360f
+                    } else 0f
+
+                    rotationX = introRotX + waveRotX
+                    cameraDistance = 12f * density
+                    alpha = if (!play && introU <= 0f) 0f else (introU * 2.2f).coerceIn(0f, 1f)
+                    translationY = (1f - easedIntro) * (-5f * density)
+                }
+            )
+        }
+    }
+}
+
+/**
+ * Animasi **3D Word/Letter Flip** multi-baris untuk judul kartu rekomendasi (aman terhadap wrap baris).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WordFlipText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    triggerKey: Any = text,
+    staggerMs: Int = 65,
+    wordDurationMs: Int = 380
+) {
+    val still = LocalReduceMotion.current
+    val density = LocalDensity.current.density
+    val words = remember(text) { text.split(' ').filter { it.isNotEmpty() } }
+    val totalMs = remember(words.size, staggerMs, wordDurationMs) {
+        ((words.size - 1).coerceAtLeast(0) * staggerMs + wordDurationMs).coerceAtLeast(1)
+    }
+    val clock = remember(text) { Animatable(if (still) totalMs.toFloat() else 0f) }
+
+    LaunchedEffect(triggerKey, text, still) {
+        if (still) {
+            clock.snapTo(totalMs.toFloat())
+            return@LaunchedEffect
+        }
+        clock.snapTo(0f)
+        clock.animateTo(totalMs.toFloat(), tween(durationMillis = totalMs, easing = LinearEasing))
+    }
+
+    FlowRow(
+        modifier = modifier.semantics(mergeDescendants = true) { contentDescription = text },
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp)
+    ) {
+        words.forEachIndexed { idx, word ->
+            val startAt = idx * staggerMs.toFloat()
+            Text(
+                text = word,
+                style = style,
+                color = color,
+                maxLines = 1,
+                modifier = Modifier.graphicsLayer {
+                    if (still) return@graphicsLayer
+                    val u = ((clock.value - startAt) / wordDurationMs.toFloat()).coerceIn(0f, 1f)
+                    val eased = FastOutSlowInEasing.transform(u)
+                    rotationX = -82f * (1f - eased)
+                    cameraDistance = 12f * density
+                    alpha = (u * 2.4f).coerceIn(0f, 1f)
+                    translationY = (1f - eased) * (6f * density)
+                }
+            )
+        }
+    }
 }
 
 /** Tiga titik yang memantul bergantian; dipakai untuk keadaan memuat. */

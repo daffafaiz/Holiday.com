@@ -59,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -100,6 +101,7 @@ import com.holiday.travel.ui.components.SelectField
 import com.holiday.travel.ui.components.Tab
 import com.holiday.travel.ui.components.Tag
 import com.holiday.travel.ui.components.Tone
+import com.holiday.travel.ui.components.WordFlipText
 import com.holiday.travel.ui.components.pressable
 import com.holiday.travel.ui.components.rememberNotice
 import com.holiday.travel.ui.components.reveal
@@ -262,9 +264,28 @@ internal fun HomeScreen(vm: HolidayViewModel, nav: NavController, isActive: Bool
                     .padding(top = Space.Lg, bottom = 30.dp),
                 verticalArrangement = Arrangement.spacedBy(Space.Md)
             ) {
-                BrandMark(Modifier.align(Alignment.CenterHorizontally), inverse = true)
+                BrandMark(
+                    Modifier.align(Alignment.CenterHorizontally),
+                    inverse = true,
+                    animated = true,
+                    active = isActive,
+                    repeatIntervalMs = 5200L
+                )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-                    Text("Halo, $name!", style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.weight(1f))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Halo, $name!", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                        if (vm.profile?.isAdmin == true) {
+                            Text(
+                                vm.profile?.roleLabel?.uppercase() ?: "SUPER ADMIN",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier
+                                    .clip(Radius.Pill)
+                                    .background(HolidayColors.Promo)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     CircleIconButton(Icons.Outlined.Notifications, "Notifikasi", {
                         if (vm.signedIn) nav.navigate(Route.Notifications) else nav.needLogin(vm, Route.Notifications)
                     }, inverse = true)
@@ -492,12 +513,15 @@ private fun HeroRecommendationCarousel(
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFBAE6FD)
                     )
-                    Text(
-                        slide.title,
+                    var slideFlip by remember { mutableIntStateOf(if (page == 0) 1 else 0) }
+                    LaunchedEffect(pagerState.currentPage) {
+                        if (pagerState.currentPage == page) slideFlip++
+                    }
+                    WordFlipText(
+                        text = slide.title,
                         style = MaterialTheme.typography.headlineMedium,
                         color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        triggerKey = slideFlip
                     )
                     Text(
                         slide.subtitle,

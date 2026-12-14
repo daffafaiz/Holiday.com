@@ -18,24 +18,42 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-data class AccountProfile(val id: String, val name: String, val email: String, val phone: String, val avatar: String)
+data class AccountProfile(
+    val id: String,
+    val name: String,
+    val email: String,
+    val phone: String,
+    val avatar: String,
+    val role: String = "user"
+) {
+    val isAdmin: Boolean get() = role == "super_admin" || role == "admin"
+    val roleLabel: String get() = when (role) {
+        "super_admin" -> "Super Admin"
+        "admin" -> "Admin"
+        else -> "Pengguna"
+    }
+}
 data class SavedTraveler(val id: String, val name: String, val birthDate: String, val idType: String, val identity: String)
 data class HelpRequest(val orderId: String, val message: String, val createdAt: Long)
 
-private class AccountDb(context: Context) : SQLiteOpenHelper(context, "accounts.db", null, 1) {
+private class AccountDb(context: Context) : SQLiteOpenHelper(context, "accounts.db", null, 2) {
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
         db.enableWriteAheadLogging()
     }
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE users(id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, phone TEXT NOT NULL, avatar TEXT NOT NULL DEFAULT '')")
+        db.execSQL("CREATE TABLE users(id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, phone TEXT NOT NULL, avatar TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'user')")
         db.execSQL("CREATE TABLE sessions(token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE travelers(id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, birth_date TEXT NOT NULL, id_type TEXT NOT NULL, id_number_enc TEXT NOT NULL)")
         db.execSQL("CREATE TABLE support(id INTEGER PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, order_id TEXT NOT NULL, message TEXT NOT NULL, created_at INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX travelers_user ON travelers(user_id)")
         db.execSQL("CREATE INDEX support_user ON support(user_id, created_at)")
     }
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = error("Versi data akun tidak didukung")
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        if (old < 2) {
+            db.execSQL("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'")
+        }
+    }
 }
 
 class AccountStore(private val context: Context) {
@@ -86,10 +104,10 @@ class AccountStore(private val context: Context) {
                 return null
             }
             val found = handle.readableDatabase.rawQuery(
-                "SELECT u.id,u.name,u.email,u.phone,u.avatar FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires>?",
+                "SELECT u.id,u.name,u.email,u.phone,u.avatar,u.role FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires>?",
                 arrayOf(token, System.currentTimeMillis().toString())
             ).use {
-                if (it.moveToFirst()) AccountProfile(it.getString(0), it.getString(1), it.getString(2), it.getString(3), it.getString(4)) else null
+                if (it.moveToFirst()) AccountProfile(it.getString(0), it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5)) else null
             }
             cachedProfile = found
             profileLoaded = true
@@ -106,9 +124,11 @@ class AccountStore(private val context: Context) {
         verifiedEmail: String,
         fullName: String = "",
         phone: String = "",
-        avatarPath: String = ""
+        avatarPath: String = "",
+        role: String = "user"
     ) {
         val address = verifiedEmail.trim().lowercase(Locale.ROOT)
+        val cleanRole = role.ifBlank { "user" }
         val token = Base64.encodeToString(ByteArray(32).also(random::nextBytes), Base64.NO_WRAP)
         val encrypted = encode(token)
         val digest = hash(token)
@@ -124,16 +144,16 @@ class AccountStore(private val context: Context) {
                     db.execSQL("DELETE FROM users WHERE id=?", arrayOf(existingEmailId))
                 }
                 db.execSQL(
-                    "INSERT INTO users(id,email,name,phone,avatar) VALUES(?,?,?,?,?)",
-                    arrayOf(remoteId, address, fallbackName, phone, avatarPath)
+                    "INSERT INTO users(id,email,name,phone,avatar,role) VALUES(?,?,?,?,?,?)",
+                    arrayOf(remoteId, address, fallbackName, phone, avatarPath, cleanRole)
                 )
             } else {
                 val mergedName = fullName.ifBlank { existingById.first }
                 val mergedPhone = phone.ifBlank { existingById.second }
                 val mergedAvatar = avatarPath.ifBlank { existingById.third }
                 db.execSQL(
-                    "UPDATE users SET email=?,name=?,phone=?,avatar=? WHERE id=?",
-                    arrayOf(address, mergedName, mergedPhone, mergedAvatar, remoteId)
+                    "UPDATE users SET email=?,name=?,phone=?,avatar=?,role=? WHERE id=?",
+                    arrayOf(address, mergedName, mergedPhone, mergedAvatar, cleanRole, remoteId)
                 )
             }
             db.execSQL("DELETE FROM sessions WHERE user_id=? OR expires<=?", arrayOf(remoteId, System.currentTimeMillis()))
@@ -155,6 +175,7 @@ class AccountStore(private val context: Context) {
             .put("name", session.user.fullName)
             .put("phone", session.user.phone)
             .put("avatar", session.user.avatarUrl)
+            .put("role", session.user.role)
             .toString()
         settings.edit().putString("sb_session", encode(json)).apply()
     }
@@ -172,7 +193,8 @@ class AccountStore(private val context: Context) {
                     email = o.optString("email"),
                     fullName = o.optString("name"),
                     phone = o.optString("phone"),
-                    avatarUrl = o.optString("avatar")
+                    avatarUrl = o.optString("avatar"),
+                    role = o.optString("role").ifBlank { "user" }
                 )
             )
         }.getOrNull()
