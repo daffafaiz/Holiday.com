@@ -95,7 +95,7 @@ internal fun SplashScreen(vm: HolidayViewModel, nav: NavController) {
         if (!vm.onboarded) nav.navigate(Route.Onboarding) { popUpTo(Route.Splash) { inclusive = true } }
         else {
             vm.remindTrips()
-            nav.goHome()
+            nav.goHome(vm)
         }
     }
     SplashContent()
@@ -146,7 +146,7 @@ private fun SplashContent() {
 @Composable
 internal fun OnboardingScreen(vm: HolidayViewModel, nav: NavController) {
     OnboardingContent(
-        onSkip = { vm.finishOnboarding(); nav.goHome() },
+        onSkip = { vm.finishOnboarding(); nav.goHome(vm) },
         onNext = { vm.finishOnboarding(); nav.navigate(Route.Login) { popUpTo(Route.Onboarding) { inclusive = true } } }
     )
 }
@@ -201,7 +201,7 @@ internal fun LoginScreen(vm: HolidayViewModel, nav: NavController) {
                 kind = ButtonKind.Secondary, note = "Segera")
             HolidayButton("Lanjutkan dengan Apple", { notice("Masuk dengan Apple belum tersedia. Gunakan email.") },
                 kind = ButtonKind.Secondary, note = "Segera")
-            HolidayButton("Lihat-lihat dulu", { vm.afterLogin = null; nav.goHome() }, kind = ButtonKind.Secondary)
+            HolidayButton("Lihat-lihat dulu", { vm.afterLogin = null; nav.goHome(vm) }, kind = ButtonKind.Secondary)
             Row(Modifier.fillMaxWidth().padding(bottom = Space.Xxl), horizontalArrangement = Arrangement.Center) {
                 TextLink("Syarat Layanan · Kebijakan Privasi", { legal = true }, style = MaterialTheme.typography.bodySmall)
             }

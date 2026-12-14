@@ -90,6 +90,9 @@ import kotlinx.coroutines.launch
 
 val LocalSnackbar = staticCompositionLocalOf { SnackbarHostState() }
 
+/** True untuk layar mandiri; false di dalam MainTabsScreen agar 5 tab hangat tidak saling menimpa ikon status bar. */
+val LocalManageStatusBar = staticCompositionLocalOf { true }
+
 /** Pesan singkat di bawah layar, untuk hasil aksi dan kegagalan yang bisa dipulihkan. */
 @Composable
 fun rememberNotice(): (String) -> Unit {
@@ -243,6 +246,7 @@ fun LazyPage(
 /** Ikon status bar gelap untuk layar berlatar terang. */
 @Composable
 private fun DarkStatusIcons() {
+    if (!LocalManageStatusBar.current) return
     val view = androidx.compose.ui.platform.LocalView.current
     if (view.isInEditMode) return
     androidx.compose.runtime.DisposableEffect(Unit) {

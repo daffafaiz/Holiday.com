@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.navigation.NavController
 import com.holiday.travel.HolidayViewModel
+import com.holiday.travel.ui.components.LocalManageStatusBar
 import com.holiday.travel.ui.components.Tab
 import com.holiday.travel.ui.theme.HolidayColors
 
@@ -44,22 +45,36 @@ internal object Route {
     fun help(orderId: String = "") = "bantuan?order=$orderId"
 }
 
-/** Masuk ke aplikasi utama: tumpukan layar dikosongkan total, Beranda jadi akar bersih. */
-internal fun NavController.goHome() = navigate(Tab.Home.route) {
-    popUpTo(graph.id) { inclusive = true; saveState = false }
-    launchSingleTop = true
-    restoreState = false
+/** Berpindah antar 5 tab utama secara instan (0ms re-inflation saat sudah di root, pop bersih bila dari layar detail). */
+internal fun NavController.openTab(vm: HolidayViewModel, tab: Tab) {
+    vm.activeTab = tab
+    if (currentDestination?.route != Tab.Home.route) {
+        val popped = popBackStack(Tab.Home.route, inclusive = false)
+        if (!popped) {
+            navigate(Tab.Home.route) {
+                popUpTo(graph.id) { inclusive = true; saveState = false }
+                launchSingleTop = true
+                restoreState = false
+            }
+        }
+    }
 }
 
-/** Masuk ke tab Pesanan setelah pembayaran selesai: bersihkan seluruh alur checkout agar tombol kembali/Beranda langsung ke Beranda. */
-internal fun NavController.goOrdersReset() {
+/** Masuk ke aplikasi utama: tumpukan layar dikosongkan total, Beranda jadi akar bersih. */
+internal fun NavController.goHome(vm: HolidayViewModel) {
+    vm.activeTab = Tab.Home
     navigate(Tab.Home.route) {
         popUpTo(graph.id) { inclusive = true; saveState = false }
         launchSingleTop = true
         restoreState = false
     }
-    navigate(Tab.Orders.route) {
-        popUpTo(Tab.Home.route) { saveState = false }
+}
+
+/** Masuk ke tab Pesanan setelah pembayaran selesai: bersihkan seluruh alur checkout agar tombol kembali/Beranda langsung ke Beranda. */
+internal fun NavController.goOrdersReset(vm: HolidayViewModel) {
+    vm.activeTab = Tab.Orders
+    navigate(Tab.Home.route) {
+        popUpTo(graph.id) { inclusive = true; saveState = false }
         launchSingleTop = true
         restoreState = false
     }
@@ -71,16 +86,35 @@ internal fun NavController.needLogin(vm: HolidayViewModel, then: String) {
     navigate(Route.Login)
 }
 
-/** Setelah masuk: kembali ke tujuan yang tertunda, atau ke Beranda. */
+/** Setelah masuk: kembali ke tujuan yang tertunda (tab atau rute), atau ke Beranda. */
 internal fun NavController.afterSignIn(vm: HolidayViewModel) {
     val target = vm.afterLogin
     vm.afterLogin = null
-    if (target == null) goHome() else navigate(target) { popUpTo(Route.Login) { inclusive = true } }
+    if (target == null) {
+        goHome(vm)
+        return
+    }
+    val tab = Tab.entries.firstOrNull { it.route == target }
+    if (tab != null) {
+        vm.activeTab = tab
+        if (!popBackStack(Tab.Home.route, inclusive = false)) {
+            navigate(Tab.Home.route) {
+                popUpTo(graph.id) { inclusive = true; saveState = false }
+                launchSingleTop = true
+                restoreState = false
+            }
+        }
+    } else {
+        navigate(target) { popUpTo(Route.Login) { inclusive = true } }
+    }
 }
 
-/** Ikon status bar terang untuk layar berlatar biru tua. */
+/** Ikon status bar terang untuk layar berlatar biru. */
 @Composable
-internal fun LightStatusIcons() = StatusIcons(dark = false)
+internal fun LightStatusIcons() {
+    if (!LocalManageStatusBar.current) return
+    StatusIcons(dark = false)
+}
 
 /**
  * Warna ikon status bar. Layar yang baru masuk yang menentukan, jadi tidak ada

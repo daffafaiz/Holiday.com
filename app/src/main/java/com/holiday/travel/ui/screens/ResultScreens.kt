@@ -181,7 +181,7 @@ internal fun ResultsScreen(vm: HolidayViewModel, nav: NavController) {
             Load.Loading -> item(key = "loading") { SkeletonList(animate = !vm.motionReduced) }
             is Load.Failed -> item(key = "failed") {
                 ErrorState("Hasil belum bisa dimuat", "Periksa koneksi lalu coba lagi untuk memuat hasil pencarian. (${state.message})",
-                    retry, "Buka pencarian") { nav.openTab(Tab.Explore) }
+                    retry, "Buka pencarian") { nav.openTab(vm, Tab.Explore) }
             }
             is Load.Ready -> {
                 when {

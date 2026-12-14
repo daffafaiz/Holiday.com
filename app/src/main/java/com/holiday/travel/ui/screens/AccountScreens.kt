@@ -87,7 +87,7 @@ internal fun SavedScreen(vm: HolidayViewModel, nav: NavController) {
     val hotels = remember(savedIds) { savedIds.mapNotNull(vm::hotel) }
     val byCity = remember(hotels) { hotels.groupBy { it.getString("k") } }
     LazyPage(title = "Tersimpan", footer = {
-        Callout("Temukan penginapan untuk disimpan", "Jelajahi hotel") { nav.openTab(Tab.Explore) }
+        Callout("Temukan penginapan untuk disimpan", "Jelajahi hotel") { nav.openTab(vm, Tab.Explore) }
     }) {
         item(key = "tabs") { PillTabs(listOf("Hotel", "Destinasi"), tab, { tab = it }) }
         if (hotels.isEmpty()) {
@@ -326,10 +326,10 @@ internal fun SecurityScreen(vm: HolidayViewModel, nav: NavController) {
     }
     when (confirm) {
         "logout" -> ConfirmDialog("Keluar dari semua perangkat?", "Sesi di HP ini diakhiri. Masuk lagi dengan kode email.", "Keluar",
-            { confirm = null; vm.logout(); nav.goHome() }) { confirm = null }
+            { confirm = null; vm.logout(); nav.goHome(vm) }) { confirm = null }
         "delete" -> ConfirmDialog("Hapus akun?", "Profil, penumpang tersimpan, dan ulasan dihapus permanen. Pesanan yang menunggu bayar " +
             "dibatalkan. Riwayat transaksi disimpan tanpa nama. Tindakan ini tidak bisa dibatalkan.", "Hapus akun",
-            { confirm = null; vm.deleteAccount(); nav.goHome() }) { confirm = null }
+            { confirm = null; vm.deleteAccount(); nav.goHome(vm) }) { confirm = null }
     }
 }
 
@@ -391,7 +391,7 @@ internal fun LogoutScreen(vm: HolidayViewModel, nav: NavController) {
         vm.ordersCache.firstOrNull { it.status == "CONFIRMED" && it.start <= LocalDate.now().plusDays(1) }
     }
     Page(title = "Keluar dari akun?", onBack = { nav.popBackStack() }, footer = {
-        HolidayButton("Ya, keluar", { vm.logout(); nav.goHome() }, kind = ButtonKind.Danger)
+        HolidayButton("Ya, keluar", { vm.logout(); nav.goHome(vm) }, kind = ButtonKind.Danger)
     }) {
         if (soon != null) InfoCard("Perjalanan dalam 24 jam", "${soon.title}. Simpan voucher sebagai PDF sebelum keluar.",
             onClick = { nav.navigate(Route.voucher(soon.id)) })

@@ -68,6 +68,7 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
     val signedIn get() = profile != null
 
     var search by mutableStateOf(prefs.getString("search", null)?.let { runCatching { Search.decode(it) }.getOrNull() } ?: Search())
+    var activeTab by mutableStateOf(com.holiday.travel.ui.components.Tab.Home)
     var sort by mutableStateOf(SortBy.Price)
     var filters by mutableStateOf(Filters())
     var nearbyNote by mutableStateOf<String?>(null)

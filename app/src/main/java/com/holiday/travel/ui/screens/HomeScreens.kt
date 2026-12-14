@@ -108,23 +108,6 @@ import com.holiday.travel.ui.theme.Space
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
-/** Berpindah antar tab utama secara bersih tanpa memulihkan tumpukan layar checkout/konfirmasi lama. */
-internal fun NavController.openTab(tab: Tab) {
-    if (tab == Tab.Home) {
-        navigate(Tab.Home.route) {
-            popUpTo(Tab.Home.route) { inclusive = false; saveState = false }
-            launchSingleTop = true
-            restoreState = false
-        }
-    } else {
-        navigate(tab.route) {
-            popUpTo(Tab.Home.route) { saveState = false }
-            launchSingleTop = true
-            restoreState = false
-        }
-    }
-}
-
 private data class HeroSlide(
     val badge: String,
     val location: String,
@@ -256,7 +239,7 @@ private fun HolidayViewModel.switchKind(q: Search, newKind: String): Search {
 private val HomeHeaderBrush = Brush.verticalGradient(listOf(HolidayColors.Brand, Color(0xFF228BC6)))
 
 @Composable
-internal fun HomeScreen(vm: HolidayViewModel, nav: NavController) {
+internal fun HomeScreen(vm: HolidayViewModel, nav: NavController, isActive: Boolean = true) {
     LightStatusIcons()
     val name = vm.profile?.name?.substringBefore(' ')?.ifBlank { null } ?: "Pengguna"
     val navInset = LocalNavInset.current
@@ -284,14 +267,14 @@ internal fun HomeScreen(vm: HolidayViewModel, nav: NavController) {
                     CircleIconButton(Icons.Outlined.Notifications, "Notifikasi", {
                         if (vm.signedIn) nav.navigate(Route.Notifications) else nav.needLogin(vm, Route.Notifications)
                     }, inverse = true)
-                    CircleIconButton(Icons.Outlined.Person, "Akun", { nav.openTab(Tab.Account) }, inverse = true)
+                    CircleIconButton(Icons.Outlined.Person, "Akun", { nav.openTab(vm, Tab.Account) }, inverse = true)
                 }
             }
         }
 
         item(key = "hero") {
             Box(Modifier.offset(y = (-14).dp).padding(horizontal = Space.Page)) {
-                HeroRecommendationCarousel(vm) { slide ->
+                HeroRecommendationCarousel(vm, isActive) { slide ->
                     val current = vm.search
                     val updated = when (slide.kind) {
                         "Pesawat" -> vm.switchKind(current, "Pesawat").copy(dest = slide.destCode ?: "DPS")
@@ -313,7 +296,7 @@ internal fun HomeScreen(vm: HolidayViewModel, nav: NavController) {
                     .clip(Radius.Pill)
                     .background(HolidayColors.Surface)
                     .border(1.dp, HolidayColors.OutlineSoft, Radius.Pill)
-                    .clickable(role = Role.Button, onClickLabel = "Buka pencarian") { nav.openTab(Tab.Explore) }
+                    .clickable(role = Role.Button, onClickLabel = "Buka pencarian") { nav.openTab(vm, Tab.Explore) }
                     .padding(horizontal = Space.Lg, vertical = Space.Md),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.Md)
@@ -355,7 +338,7 @@ internal fun HomeScreen(vm: HolidayViewModel, nav: NavController) {
                 verticalArrangement = Arrangement.spacedBy(Space.Md)
             ) {
                 SectionTitle("Promo spesial untukmu")
-                PromoCarousel()
+                PromoCarousel(isActive)
             }
         }
 
@@ -421,13 +404,14 @@ private fun HomeSearchSection(vm: HolidayViewModel, nav: NavController) {
 @Composable
 private fun HeroRecommendationCarousel(
     vm: HolidayViewModel,
+    isActive: Boolean,
     onSlideClick: (HeroSlide) -> Unit
 ) {
     val pagerState = rememberPagerState(pageCount = { heroSlides.size })
     val reduceMotion = LocalReduceMotion.current
 
-    LaunchedEffect(pagerState, reduceMotion) {
-        if (reduceMotion) return@LaunchedEffect
+    LaunchedEffect(pagerState, reduceMotion, isActive) {
+        if (reduceMotion || !isActive) return@LaunchedEffect
         while (true) {
             delay(4000L)
             if (!pagerState.isScrollInProgress) {
@@ -542,15 +526,15 @@ private fun HeroRecommendationCarousel(
 
 /** Slideshow kode promo otomatis setiap 4,5 detik dengan tema Merah Scarlet sesuai referensi. */
 @Composable
-private fun PromoCarousel() {
+private fun PromoCarousel(isActive: Boolean = true) {
     val context = LocalContext.current
     val notice = rememberNotice()
     val pagerState = rememberPagerState(pageCount = { appPromos.size })
     val reduceMotion = LocalReduceMotion.current
     var openedPromo by remember { mutableStateOf<PromoItem?>(null) }
 
-    LaunchedEffect(pagerState, reduceMotion) {
-        if (reduceMotion) return@LaunchedEffect
+    LaunchedEffect(pagerState, reduceMotion, isActive) {
+        if (reduceMotion || !isActive) return@LaunchedEffect
         while (true) {
             delay(4500L)
             if (!pagerState.isScrollInProgress) {

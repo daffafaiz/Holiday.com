@@ -37,10 +37,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -55,6 +55,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -71,11 +72,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.holiday.travel.ui.theme.HolidayColors
 import com.holiday.travel.ui.theme.Space
+import dev.chrisbanes.haze.ExperimentalHazeApi
+import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /** True bila pengguna menyalakan "Kurangi animasi". Semua gerak di file ini tunduk padanya. */
@@ -150,12 +154,11 @@ private val LiquidGlassBackdrop = HazeStyle(
         HazeTint(Color.White.copy(alpha = 0.34f)),
         HazeTint(Color(0xFFE0F2FE).copy(alpha = 0.16f))
     ),
-    blurRadius = 22.dp,
+    blurRadius = 18.dp,
     noiseFactor = 0f,
-    fallbackTint = HazeTint(Color(0xFFF5FAFF).copy(alpha = 0.86f))
+    fallbackTint = HazeTint(Color(0xFFF5FAFF).copy(alpha = 0.88f))
 )
 
-// Cahaya refraksi internal cangkang kaca (bening di tengah, terang di lengkung atas & bawah)
 private val LiquidShellRefraction = Brush.verticalGradient(
     0.00f to Color.White.copy(alpha = 0.56f),
     0.22f to Color.White.copy(alpha = 0.14f),
@@ -164,7 +167,6 @@ private val LiquidShellRefraction = Brush.verticalGradient(
     1.00f to Color.White.copy(alpha = 0.44f)
 )
 
-// Garis tepi prismatik Fresnel khas iOS Liquid Glass (putih cerah + bias biru langit halus)
 private val LiquidPrismaticRim = Brush.linearGradient(
     colors = listOf(
         Color.White.copy(alpha = 0.98f),
@@ -175,24 +177,16 @@ private val LiquidPrismaticRim = Brush.linearGradient(
     )
 )
 
-// Kilau optik lengkung atas cangkang kaca
 private val LiquidTopCaustic = Brush.verticalGradient(
     0.0f to Color.White.copy(alpha = 0.68f),
     0.6f to Color.White.copy(alpha = 0.0f)
 )
 
-// Isi lensa tetesan kaca aktif (bening bercahaya, bukan blok solid kusam)
 private val LiquidDropletFill = Brush.verticalGradient(
-    0.00f to Color.White.copy(alpha = 0.86f),
-    0.42f to Color(0xFFF0F9FF).copy(alpha = 0.62f),
-    0.82f to Color(0xFFD6EEFC).copy(alpha = 0.58f),
-    1.00f to Color.White.copy(alpha = 0.76f)
-)
-
-private val LiquidDropletActiveFill = Brush.verticalGradient(
-    0.00f to Color.White.copy(alpha = 0.94f),
-    0.45f to Color(0xFFE6F4FC).copy(alpha = 0.72f),
-    1.00f to Color.White.copy(alpha = 0.86f)
+    0.00f to Color.White.copy(alpha = 0.88f),
+    0.42f to Color(0xFFF0F9FF).copy(alpha = 0.66f),
+    0.82f to Color(0xFFD6EEFC).copy(alpha = 0.62f),
+    1.00f to Color.White.copy(alpha = 0.80f)
 )
 
 private val LiquidDropletRim = Brush.linearGradient(
@@ -210,19 +204,25 @@ private val DropletInnerGlint = Brush.verticalGradient(
     0.55f to Color.White.copy(alpha = 0.0f)
 )
 
+private val GlideSpring = spring<Float>(dampingRatio = 0.68f, stiffness = 450f)
+private val SwellSpring = spring<Float>(dampingRatio = 0.58f, stiffness = 560f)
+
 /**
- * Menu bawah melayang bergaya **iOS Liquid Glass**:
- * - Kaca kristal bening dengan blur latar real-time (Haze RenderEffect) + pantulan optik Fresnel & tepi prismatik
- * - Tetesan kaca aktif (*liquid droplet lens*) interaktif: mendukung tap maupun geser jari (scrubbing) lintas tab
- * - Deformasi fluida melar-memantul (velocity stretch + swell scale) berjalan 100% di GPU `graphicsLayer` (0 relayout)
+ * Menu bawah melayang bergaya **iOS Liquid Glass** ultra-halus (0 recomposition sepanjang animasi!):
+ * - Blur latar Haze 0.45x inputScale (5x lebih ringan di GPU, hasil blur lebih lembut seperti CABackdropLayer iOS)
+ * - Lensa gelembung kaca digerakkan `Animatable` yang hanya dibaca di fase GPU `graphicsLayer` (0 recomposition & 0 relayout!)
+ * - Mendukung tap instan maupun geser jari (*scrubbing*) 120Hz melintasi semua tab
  */
+@OptIn(ExperimentalHazeApi::class)
 @Composable
 fun GlassNav(current: Tab?, haze: HazeState, modifier: Modifier = Modifier, onSelect: (Tab) -> Unit) {
     val still = LocalReduceMotion.current
     val tabs = Tab.entries
     val activeIndex = tabs.indexOf(current).coerceAtLeast(0)
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestCurrent by rememberUpdatedState(current)
 
     Box(
         modifier
@@ -231,24 +231,24 @@ fun GlassNav(current: Tab?, haze: HazeState, modifier: Modifier = Modifier, onSe
             .fillMaxWidth()
             .height(70.dp)
             .shadow(
-                elevation = 20.dp,
+                elevation = 18.dp,
                 shape = GlassOuterShape,
-                ambientColor = Color(0xFF0C4A6E).copy(alpha = 0.24f),
-                spotColor = Color(0xFF0C4A6E).copy(alpha = 0.20f)
+                ambientColor = Color(0xFF0C4A6E).copy(alpha = 0.22f),
+                spotColor = Color(0xFF0C4A6E).copy(alpha = 0.18f)
             )
             .border(0.5.dp, Color(0xFF0F172A).copy(alpha = 0.08f), GlassOuterShape)
             .clip(GlassOuterShape)
-            .hazeEffect(state = haze, style = LiquidGlassBackdrop)
+            .hazeEffect(state = haze, style = LiquidGlassBackdrop) {
+                inputScale = HazeInputScale.Fixed(0.45f)
+            }
             .background(LiquidShellRefraction)
             .drawBehind {
-                // Kilau lengkung atas (caustic highlight) khas kaca melengkung iOS Liquid Glass
                 drawRoundRect(
                     brush = LiquidTopCaustic,
                     topLeft = Offset(size.width * 0.035f, 1.5.dp.toPx()),
                     size = Size(size.width * 0.93f, size.height * 0.40f),
                     cornerRadius = CornerRadius(28.dp.toPx(), 28.dp.toPx())
                 )
-                // Garis bayangan kedalaman kaca bagian dalam
                 drawRoundRect(
                     color = Color(0xFF0E4D75).copy(alpha = 0.06f),
                     topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
@@ -265,50 +265,46 @@ fun GlassNav(current: Tab?, haze: HazeState, modifier: Modifier = Modifier, onSe
             val slotWidthPx = with(density) { slotWidth.toPx() }.coerceAtLeast(1f)
             val maxOffsetPx = slotWidthPx * (tabs.size - 1)
 
-            var interacting by remember { mutableStateOf(false) }
-            var dragX by remember { mutableFloatStateOf(slotWidthPx * activeIndex) }
+            // Animatable murni: TIDAK pernah dibaca di komposisi, hanya dibaca di GPU graphicsLayer -> 0 recomposition!
+            val lensX = remember { Animatable(activeIndex * slotWidthPx) }
+            val swell = remember { Animatable(1f) }
+            var initialized by remember { mutableStateOf(false) }
+            var dragging by remember { mutableStateOf(false) }
             var highlightedIndex by remember { mutableIntStateOf(activeIndex) }
 
             LaunchedEffect(activeIndex, slotWidthPx) {
-                if (!interacting) {
+                val target = activeIndex * slotWidthPx
+                if (!initialized) {
+                    lensX.snapTo(target)
                     highlightedIndex = activeIndex
-                    dragX = slotWidthPx * activeIndex
+                    initialized = true
+                } else if (!dragging) {
+                    highlightedIndex = activeIndex
+                    if (still) lensX.snapTo(target) else lensX.animateTo(target, GlideSpring)
                 }
             }
-
-            val targetX = if (interacting) dragX else slotWidthPx * activeIndex
-            val lensX by animateFloatAsState(
-                targetValue = targetX,
-                animationSpec = when {
-                    still -> tween(0)
-                    interacting -> spring(dampingRatio = 0.86f, stiffness = 920f)
-                    else -> spring(dampingRatio = 0.62f, stiffness = 430f)
-                },
-                label = "liquidLensX"
-            )
-
-            // Deformasi tetesan cairan saat meluncur cepat antar tab (melar horizontal, sedikit menipis vertikal)
-            val glideFraction = if (still) 0f else (abs(targetX - lensX) / slotWidthPx).coerceIn(0f, 1.6f)
-            val stretchX = glideFraction * 0.13f
-            val squashY = glideFraction * 0.045f
-
-            val swell by animateFloatAsState(
-                targetValue = if (interacting && !still) 1.07f else 1f,
-                animationSpec = spring(dampingRatio = 0.56f, stiffness = 480f),
-                label = "liquidSwell"
-            )
 
             Box(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(slotWidthPx, tabs.size) {
+                    .pointerInput(slotWidthPx, tabs.size, still) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            interacting = true
+                            dragging = true
                             val startIdx = (down.position.x / slotWidthPx).toInt().coerceIn(0, tabs.lastIndex)
                             highlightedIndex = startIdx
-                            dragX = startIdx * slotWidthPx
-                            var dragged = false
+                            if (!still) {
+                                scope.launch { swell.animateTo(1.08f, SwellSpring) }
+                            }
+                            if (startIdx != tabs.indexOf(latestCurrent)) {
+                                scope.launch {
+                                    val dst = startIdx * slotWidthPx
+                                    if (still) lensX.snapTo(dst)
+                                    else if (lensX.targetValue != dst) lensX.animateTo(dst, GlideSpring)
+                                }
+                            }
+                            var moved = false
+                            var completed = false
 
                             try {
                                 while (true) {
@@ -316,48 +312,66 @@ fun GlassNav(current: Tab?, haze: HazeState, modifier: Modifier = Modifier, onSe
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed) {
                                         change.consume()
+                                        completed = true
                                         break
                                     }
-                                    val dx = abs(change.position.x - down.position.x)
-                                    if (dx > 8f) dragged = true
-                                    if (dragged) {
+                                    if (!moved && abs(change.position.x - down.position.x) > 8f) {
+                                        moved = true
+                                    }
+                                    if (moved) {
                                         change.consume()
                                         val clamped = (change.position.x - slotWidthPx / 2f).coerceIn(0f, maxOffsetPx)
-                                        dragX = clamped
-                                        highlightedIndex = ((clamped + slotWidthPx / 2f) / slotWidthPx)
+                                        scope.launch { lensX.snapTo(clamped) }
+                                        val newIdx = ((clamped + slotWidthPx / 2f) / slotWidthPx)
                                             .toInt()
                                             .coerceIn(0, tabs.lastIndex)
+                                        if (newIdx != highlightedIndex) highlightedIndex = newIdx
                                     }
                                 }
                             } finally {
-                                val chosen = tabs[highlightedIndex]
-                                interacting = false
-                                latestOnSelect(chosen)
+                                val finalIdx = if (completed) highlightedIndex else tabs.indexOf(latestCurrent).coerceAtLeast(0)
+                                dragging = false
+                                highlightedIndex = finalIdx
+                                scope.launch {
+                                    if (still) swell.snapTo(1f) else swell.animateTo(1f, SwellSpring)
+                                }
+                                scope.launch {
+                                    val dst = finalIdx * slotWidthPx
+                                    if (still) lensX.snapTo(dst)
+                                    else if (lensX.targetValue != dst) lensX.animateTo(dst, GlideSpring)
+                                }
+                                if (completed) {
+                                    val chosen = tabs[finalIdx]
+                                    if (chosen != latestCurrent) latestOnSelect(chosen)
+                                }
                             }
                         }
                     }
             ) {
-                // Tetesan lensa Liquid Glass aktif (bergerak & melar murni di GPU)
+                // Tetesan lensa Liquid Glass aktif: 100% dihitung & digambar di fase GPU graphicsLayer!
                 if (current != null) {
                     Box(
                         Modifier
                             .graphicsLayer {
-                                translationX = lensX
-                                scaleX = swell + stretchX
-                                scaleY = (swell - squashY).coerceAtLeast(0.92f)
+                                val vel = abs(lensX.velocity)
+                                val stretch = if (still) 0f else (vel / (slotWidthPx * 14f)).coerceIn(0f, 0.22f)
+                                val s = swell.value
+                                translationX = lensX.value
+                                scaleX = s + stretch
+                                scaleY = (s - stretch * 0.28f).coerceAtLeast(0.90f)
+                                transformOrigin = TransformOrigin.Center
                             }
                             .width(slotWidth)
                             .fillMaxHeight()
                             .shadow(
-                                elevation = if (interacting) 10.dp else 5.dp,
+                                elevation = 6.dp,
                                 shape = GlassLensShape,
-                                ambientColor = HolidayColors.Brand.copy(alpha = if (interacting) 0.34f else 0.22f),
-                                spotColor = HolidayColors.Brand.copy(alpha = if (interacting) 0.28f else 0.18f)
+                                ambientColor = HolidayColors.Brand.copy(alpha = 0.24f),
+                                spotColor = HolidayColors.Brand.copy(alpha = 0.20f)
                             )
                             .clip(GlassLensShape)
-                            .background(if (interacting) LiquidDropletActiveFill else LiquidDropletFill)
+                            .background(LiquidDropletFill)
                             .drawBehind {
-                                // Pantulan kubah kaca di atas tetesan lensa
                                 drawRoundRect(
                                     brush = DropletInnerGlint,
                                     topLeft = Offset(size.width * 0.10f, 1.5.dp.toPx()),
@@ -369,64 +383,76 @@ fun GlassNav(current: Tab?, haze: HazeState, modifier: Modifier = Modifier, onSe
                     )
                 }
 
-                // 5 item tab dengan sorotan real-time mengikuti tetesan kaca
+                // 5 tab dengan scope recomposition terpisah per-item
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     tabs.forEachIndexed { index, tab ->
-                        val on = index == highlightedIndex
-                        val labelColor by animateColorAsState(
-                            targetValue = if (on) HolidayColors.Deep else HolidayColors.InkMuted,
-                            animationSpec = tween(140),
-                            label = "warnaTab"
+                        GlassTabItem(
+                            tab = tab,
+                            highlighted = index == highlightedIndex,
+                            selected = tab == current,
+                            still = still,
+                            modifier = Modifier.weight(1f),
+                            onAccessibilityClick = { latestOnSelect(tab) }
                         )
-                        val iconTint by animateColorAsState(
-                            targetValue = if (on) HolidayColors.Brand else HolidayColors.InkMuted,
-                            animationSpec = tween(140),
-                            label = "warnaIkon"
-                        )
-                        val iconScale by animateFloatAsState(
-                            targetValue = when {
-                                still -> 1f
-                                on && interacting -> 1.18f
-                                on -> 1.10f
-                                else -> 1f
-                            },
-                            animationSpec = spring(dampingRatio = 0.52f, stiffness = 540f),
-                            label = "skalaIkon"
-                        )
-                        Column(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .semantics {
-                                    role = Role.Tab
-                                    selected = (tab == current)
-                                    contentDescription = tab.label
-                                    onClick { latestOnSelect(tab); true }
-                                }
-                                .padding(vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                if (on) tab.iconOn else tab.icon,
-                                contentDescription = null,
-                                tint = iconTint,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .graphicsLayer { scaleX = iconScale; scaleY = iconScale }
-                            )
-                            Text(
-                                tab.label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (on) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = labelColor,
-                                maxLines = 1
-                            )
-                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GlassTabItem(
+    tab: Tab,
+    highlighted: Boolean,
+    selected: Boolean,
+    still: Boolean,
+    modifier: Modifier,
+    onAccessibilityClick: () -> Unit
+) {
+    val labelColor by animateColorAsState(
+        targetValue = if (highlighted) HolidayColors.Deep else HolidayColors.InkMuted,
+        animationSpec = tween(140),
+        label = "warnaTab"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (highlighted) HolidayColors.Brand else HolidayColors.InkMuted,
+        animationSpec = tween(140),
+        label = "warnaIkon"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (highlighted && !still) 1.12f else 1f,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = 540f),
+        label = "skalaIkon"
+    )
+    Column(
+        modifier
+            .fillMaxHeight()
+            .semantics {
+                role = Role.Tab
+                this.selected = selected
+                contentDescription = tab.label
+                onClick { onAccessibilityClick(); true }
+            }
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            if (highlighted) tab.iconOn else tab.icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier
+                .size(22.dp)
+                .graphicsLayer { scaleX = iconScale; scaleY = iconScale }
+        )
+        Text(
+            tab.label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = labelColor,
+            maxLines = 1
+        )
     }
 }

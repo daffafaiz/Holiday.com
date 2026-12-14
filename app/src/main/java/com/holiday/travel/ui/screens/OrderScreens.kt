@@ -141,7 +141,7 @@ internal fun OrdersScreen(vm: HolidayViewModel, nav: NavController) {
                 if (shown.isEmpty()) {
                     item(key = "empty-$tab") {
                         if (tab == "Aktif") EmptyState("Belum ada pesanan", "Pesanan berikutnya akan muncul di sini, lengkap dengan voucher yang bisa dibuka tanpa internet.",
-                            "Jelajahi hotel", { nav.openTab(Tab.Explore) }, R.drawable.pantai)
+                            "Jelajahi hotel", { nav.openTab(vm, Tab.Explore) }, R.drawable.pantai)
                         else Text(if (tab == "Selesai") "Belum ada perjalanan yang selesai." else "Tidak ada pesanan yang dibatalkan.",
                             style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
                     }
@@ -159,7 +159,7 @@ internal fun OrdersScreen(vm: HolidayViewModel, nav: NavController) {
                         }
                     }
                     item(key = "callout") {
-                        Callout("Rencanakan perjalanan berikutnya", "Cari hotel") { nav.openTab(Tab.Explore) }
+                        Callout("Rencanakan perjalanan berikutnya", "Cari hotel") { nav.openTab(vm, Tab.Explore) }
                     }
                 }
             }
@@ -213,7 +213,7 @@ internal fun OrderDetailScreen(vm: HolidayViewModel, nav: NavController, id: Str
     val o = vm.order(id)
     if (o == null) {
         Page(title = "Detail pesanan", onBack = { nav.popBackStack() }) {
-            EmptyState("Pesanan tidak ditemukan", "Pesanan ini milik akun lain atau sudah dihapus.", "Ke Pesanan", { nav.openTab(Tab.Orders) })
+            EmptyState("Pesanan tidak ditemukan", "Pesanan ini milik akun lain atau sudah dihapus.", "Ke Pesanan", { nav.openTab(vm, Tab.Orders) })
         }
         return
     }
@@ -408,7 +408,7 @@ internal fun NotificationsScreen(vm: HolidayViewModel, nav: NavController) {
         value = withContext(Dispatchers.IO) { vm.events().take(30) }
     }
     LazyPage(title = "Notifikasi", onBack = { nav.popBackStack() }, footer = {
-        Callout("Lihat pembaruan perjalanan Anda", "Buka Pesanan") { nav.openTab(Tab.Orders) }
+        Callout("Lihat pembaruan perjalanan Anda", "Buka Pesanan") { nav.openTab(vm, Tab.Orders) }
     }) {
         if (vm.preference("promo")) {
             item(key = "promo") {

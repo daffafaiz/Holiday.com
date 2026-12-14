@@ -143,7 +143,7 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
     val h = vm.hotel(id)
     if (h == null) {
         Page(title = "Hotel tidak ditemukan", onBack = { nav.popBackStack() }) {
-            EmptyState("Tautan tidak dikenali", "Hotel ini tidak ada di katalog. Cari hotel lain dari Beranda.", "Ke Beranda", { nav.goHome() })
+            EmptyState("Tautan tidak dikenali", "Hotel ini tidak ada di katalog. Cari hotel lain dari Beranda.", "Ke Beranda", { nav.goHome(vm) })
         }
         return
     }
@@ -295,7 +295,7 @@ internal fun BookerScreen(vm: HolidayViewModel, nav: NavController) {
     if (d == null) {
         Page(title = "Data Pemesan", onBack = { nav.popBackStack() }) {
             EmptyState("Pilihan pesanan hilang", "Aplikasi dimuat ulang sebelum pesanan dibuat. Pilih kamar atau tiket lagi.", "Ke pencarian",
-                { nav.openTab(Tab.Explore) })
+                { nav.openTab(vm, Tab.Explore) })
         }
         return
     }
@@ -427,7 +427,7 @@ private fun heldOrder(vm: HolidayViewModel, nav: NavController, id: String): Loc
                 launchSingleTop = true
                 restoreState = false
             }
-            "CANCELLED", null -> nav.goOrdersReset()
+            "CANCELLED", null -> nav.goOrdersReset(vm)
         }
     }
     return o?.takeIf { it.status == "HELD" }
@@ -632,7 +632,7 @@ private fun Notice(icon: ImageVector, text: String) {
 @Composable
 internal fun TimeoutScreen(vm: HolidayViewModel, nav: NavController) {
     Page(title = "Waktu pembayaran habis", footer = {
-        Callout("Cari ketersediaan terbaru", "Kembali ke pencarian") { nav.openTab(Tab.Explore) }
+        Callout("Cari ketersediaan terbaru", "Kembali ke pencarian") { nav.openTab(vm, Tab.Explore) }
         HolidayButton("Cari ulang", { vm.draft = null; nav.navigate(Route.Results) { popUpTo("beranda") } })
     }) {
         Text("Stok dilepas karena pembayaran tidak selesai dalam 15 menit. Cari kembali untuk memeriksa harga dan ketersediaan terbaru.",
@@ -646,9 +646,9 @@ internal fun TimeoutScreen(vm: HolidayViewModel, nav: NavController) {
 internal fun SuccessScreen(vm: HolidayViewModel, nav: NavController, id: String) {
     val context = LocalContext.current
     val o = vm.order(id)
-    BackHandler { nav.goHome() }
+    BackHandler { nav.goHome(vm) }
     LaunchedEffect(Unit) { vm.draft = null }
-    if (o == null) { nav.goHome(); return }
+    if (o == null) { nav.goHome(vm); return }
     var canNotify by remember { mutableStateOf(Device.canNotify(context)) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         canNotify = granted
@@ -658,11 +658,11 @@ internal fun SuccessScreen(vm: HolidayViewModel, nav: NavController, id: String)
     val hotel = o.kind.equals("hotel", true)
     Page(
         title = if (cash) "Pesanan diajukan" else "Pesanan terkonfirmasi",
-        onBack = { nav.goHome() },
+        onBack = { nav.goHome(vm) },
         footer = {
             Column(verticalArrangement = Arrangement.spacedBy(Space.Sm)) {
-                HolidayButton("Lihat Pesanan", { nav.goOrdersReset() }, kind = ButtonKind.Primary)
-                HolidayButton("Selesai", { nav.goHome() }, kind = ButtonKind.Secondary)
+                HolidayButton("Lihat Pesanan", { nav.goOrdersReset(vm) }, kind = ButtonKind.Primary)
+                HolidayButton("Selesai", { nav.goHome(vm) }, kind = ButtonKind.Secondary)
             }
         }
     ) {
@@ -704,7 +704,7 @@ internal fun VoucherScreen(vm: HolidayViewModel, nav: NavController, id: String)
     val o = vm.order(id)
     if (o == null || o.status !in setOf("CONFIRMED", "COMPLETED")) {
         Page(title = "Voucher", onBack = { nav.popBackStack() }) {
-            EmptyState("Voucher belum tersedia", "Voucher terbit setelah pembayaran berhasil.", "Lihat pesanan", { nav.openTab(Tab.Orders) })
+            EmptyState("Voucher belum tersedia", "Voucher terbit setelah pembayaran berhasil.", "Lihat pesanan", { nav.openTab(vm, Tab.Orders) })
         }
         return
     }
