@@ -1,12 +1,12 @@
 package com.holiday.travel
 
-import android.net.Uri
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -48,7 +48,7 @@ internal data class CloudProfile(
 )
 
 /**
- * Klien ringan resmi ke Supabase Auth, PostgREST, dan Storage tanpa dependensi pihak ketiga berat.
+ * Klien ringan resmi ke Supabase Auth dan profil akun tanpa dependensi pihak ketiga berat.
  * Mematuhi standar keamanan publishable key (`sb_publishable_...`):
  * - `apikey` header selalu berisi publishable key.
  * - `Authorization: Bearer <jwt>` HANYA diisi JWT sesi pengguna yang sudah autentikasi.
@@ -189,22 +189,24 @@ internal object SupabaseClient {
         }
 
     /** Revokasi sesi di server Supabase terlebih dahulu sebelum menghapus sesi lokal. */
-    suspend fun signOut(accessToken: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun signOut(accessToken: String, allDevices: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             requireConfigured()
-            requestRaw("POST", "/auth/v1/logout", accessToken = accessToken, body = "")
+            val scope = if (allDevices) "global" else "local"
+            requestRaw("POST", "/auth/v1/logout?scope=$scope", accessToken = accessToken, body = "")
             Unit
         }
     }
 
     // ---------- Auth: OAuth PKCE (Google & Apple) ----------
 
-    suspend fun isProviderEnabled(provider: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun enabledProviders(): Set<String> = withContext(Dispatchers.IO) {
         runCatching {
             requireConfigured()
             val json = requestJson("GET", "/auth/v1/settings")
-            json.optJSONObject("external")?.optBoolean(provider.lowercase(), false) ?: false
-        }.getOrDefault(false)
+            val external = json.optJSONObject("external")
+            setOf("google", "apple").filterTo(mutableSetOf()) { external?.optBoolean(it) == true }
+        }.getOrDefault(emptySet())
     }
 
     /** Membuat URL otorisasi OAuth PKCE S256 beserta code_verifier rahasia lokal. */
@@ -214,8 +216,10 @@ internal object SupabaseClient {
         val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
         val challenge = Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
         val redirect = URLEncoder.encode(REDIRECT_URI, "UTF-8")
+        // Tanpa pemilih akun, Google langsung memakai akun browser terakhir setelah pengguna keluar.
+        val prompt = if (provider.equals("google", ignoreCase = true)) "&prompt=select_account" else ""
         val url = "$baseUrl/auth/v1/authorize?provider=${provider.lowercase()}" +
-            "&redirect_to=$redirect&code_challenge=$challenge&code_challenge_method=s256"
+            "&redirect_to=$redirect&code_challenge=$challenge&code_challenge_method=s256$prompt"
         return url to verifier
     }
 
@@ -231,29 +235,7 @@ internal object SupabaseClient {
             }
         }
 
-    /** Parsing fallback fragment `#access_token=...&refresh_token=...` bila provider mengembalikan implicit flow. */
-    suspend fun parseImplicitCallback(uri: Uri): Result<SupabaseSession> = withContext(Dispatchers.IO) {
-        runCatching {
-            val fragment = uri.fragment.orEmpty()
-            val params = fragment.split('&').mapNotNull { part ->
-                val idx = part.indexOf('=')
-                if (idx <= 0) null else part.substring(0, idx) to Uri.decode(part.substring(idx + 1))
-            }.toMap()
-            val access = params["access_token"].orEmpty()
-            val refresh = params["refresh_token"].orEmpty()
-            val expiresIn = params["expires_in"]?.toLongOrNull() ?: 3600L
-            require(access.isNotBlank() && refresh.isNotBlank()) { "Token login tidak ditemukan dari callback." }
-            val user = getUser(access).getOrThrow()
-            SupabaseSession(
-                accessToken = access,
-                refreshToken = refresh,
-                expiresAtSec = (System.currentTimeMillis() / 1000L) + expiresIn,
-                user = user
-            )
-        }
-    }
-
-    // ---------- PostgREST: Profil & Pesanan Cloud ----------
+    // ---------- PostgREST: Profil Akun ----------
 
     suspend fun fetchProfile(accessToken: String, userId: String): CloudProfile? = withContext(Dispatchers.IO) {
         runCatching {
@@ -283,7 +265,8 @@ internal object SupabaseClient {
         email: String,
         fullName: String,
         phone: String,
-        avatarUrl: String = ""
+        avatarUrl: String? = null,
+        insertOnly: Boolean = false
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             requireConfigured()
@@ -292,84 +275,32 @@ internal object SupabaseClient {
                 .put("email", email.trim().lowercase())
                 .put("full_name", fullName.trim())
                 .put("phone", phone.trim())
-                .apply { if (avatarUrl.isNotBlank()) put("avatar_url", avatarUrl) }
+                .apply { if (avatarUrl != null) put("avatar_url", avatarUrl) }
+            val resolution = if (insertOnly) "ignore-duplicates" else "merge-duplicates"
             requestRaw(
                 "POST",
                 "/rest/v1/profiles?on_conflict=id",
                 accessToken = accessToken,
                 body = body.toString(),
-                extraHeaders = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
+                extraHeaders = mapOf("Prefer" to "resolution=$resolution,return=minimal")
             )
             Unit
         }
     }
 
-    suspend fun uploadAvatar(accessToken: String, userId: String, jpegBytes: ByteArray): Result<String> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                requireConfigured()
-                val objectPath = "$userId/avatar.jpg"
-                val url = URL("$baseUrl/storage/v1/object/avatars/$objectPath")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 15_000
-                    readTimeout = 20_000
-                    doOutput = true
-                    setRequestProperty("apikey", publishableKey)
-                    setRequestProperty("Authorization", "Bearer $accessToken")
-                    setRequestProperty("Content-Type", "image/jpeg")
-                    setRequestProperty("x-upsert", "true")
-                }
-                try {
-                    conn.outputStream.use { it.write(jpegBytes) }
-                    val code = conn.responseCode
-                    if (code !in 200..299) {
-                        val err = readStream(conn.errorStream)
-                        error(friendlyError(code, err))
-                    }
-                    "$baseUrl/storage/v1/object/public/avatars/$objectPath?v=${System.currentTimeMillis()}"
-                } finally {
-                    conn.disconnect()
-                }
-            }
+    /** Hapus akun pemilik token. Aman diulang bila balasan sebelumnya hilang di jalan. */
+    suspend fun deleteAccount(accessToken: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            requireConfigured()
+            requestRaw("POST", "/rest/v1/rpc/delete_own_account", accessToken = accessToken, body = "{}")
+            Unit
         }
-
-    suspend fun syncOrder(accessToken: String, userId: String, order: LocalOrder): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                requireConfigured()
-                val body = JSONObject()
-                    .put("user_id", userId)
-                    .put("code", order.code)
-                    .put("title", order.title)
-                    .put("detail", order.detail)
-                    .put("kind", order.kind)
-                    .put("product_id", order.productId)
-                    .put("start_date", order.start.toString())
-                    .put("end_date", order.end.toString())
-                    .put("quantity", order.quantity)
-                    .put("unit_price", order.unitPrice)
-                    .put("subtotal", order.subtotal)
-                    .put("discount", order.discount)
-                    .put("promo", order.promo)
-                    .put("total", order.total)
-                    .put("method", order.method)
-                    .put("status", order.status)
-                requestRaw(
-                    "POST",
-                    "/rest/v1/orders?on_conflict=code",
-                    accessToken = accessToken,
-                    body = body.toString(),
-                    extraHeaders = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
-                )
-                Unit
-            }
-        }
+    }
 
     // ---------- HTTP & JSON Helpers ----------
 
     private fun requireConfigured() {
-        require(configured) { "Konfigurasi Supabase belum diisi di local.properties." }
+        require(configured) { "Layanan masuk sedang tidak tersedia. Coba lagi nanti." }
     }
 
     private fun requestJson(
@@ -416,6 +347,8 @@ internal object SupabaseClient {
                 throw IllegalStateException(friendlyError(code, text))
             }
             text
+        } catch (e: IOException) {
+            throw IllegalStateException("Tidak bisa terhubung. Periksa koneksi internet lalu coba lagi.", e)
         } finally {
             conn.disconnect()
         }
@@ -477,9 +410,9 @@ internal object SupabaseClient {
             "weak_password" in low || "at least 6" in low ->
                 "Kata sandi minimal 6 karakter."
             "provider is not enabled" in low ->
-                "Provider login ini belum diaktifkan di Dashboard Supabase (Authentication → Providers)."
+                "Cara masuk ini sedang tidak tersedia. Gunakan email."
             msg.isNotBlank() -> msg
-            else -> "Gagal terhubung ke server Supabase (HTTP $httpCode)."
+            else -> "Server sedang bermasalah. Coba lagi nanti. (HTTP $httpCode)"
         }
     }
 }

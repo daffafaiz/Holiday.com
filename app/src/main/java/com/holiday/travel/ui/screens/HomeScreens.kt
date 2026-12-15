@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -127,10 +128,18 @@ private val heroSlides = listOf(
         badge = "REKOMENDASI PILIHAN",
         location = "UBUD, BALI",
         title = "Mau liburan ke mana?",
-        subtitle = "Nikmati tenangnya terasering hijau dan vila tropis di Ubud.",
+        subtitle = "Nikmati pura berkolam teratai, terasering hijau, dan vila tropis di Ubud.",
         scene = "sawah",
         kind = "Hotel",
         cityId = "ubd"
+    ),
+    HeroSlide(
+        badge = "TIKET KERETA",
+        location = "JAKARTA KE YOGYAKARTA",
+        title = "Ke Yogya naik kereta",
+        subtitle = "Bandingkan jadwal dan harga tiket dari Gambir ke Yogyakarta.",
+        scene = "kereta_hero",
+        kind = "Kereta"
     ),
     HeroSlide(
         badge = "DESTINASI POPULER",
@@ -163,7 +172,7 @@ private val heroSlides = listOf(
         badge = "LIBURAN AKHIR PEKAN",
         location = "BANDUNG, JAWA BARAT",
         title = "Kabur sejenak ke udara sejuk",
-        subtitle = "Staycation santai di Lembang dan sudut estetik Jalan Braga.",
+        subtitle = "Staycation santai dekat Gedung Sate, Lembang, dan Jalan Braga.",
         scene = "gunung",
         kind = "Hotel",
         cityId = "bdg"
@@ -250,164 +259,170 @@ internal fun HomeScreen(vm: HolidayViewModel, nav: NavController, isActive: Bool
     val hotelRows = remember(vm.catalog) { vm.popularHotels().chunked(2) }
     val cityRows = remember(vm.catalog) { vm.catalog.popularCities.take(6).chunked(2) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(HolidayColors.Background),
-        contentPadding = PaddingValues(bottom = Space.Xxl + navInset + 16.dp)
-    ) {
-        item(key = "header") {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(HomeHeaderBrush)
-                    .statusBarsPadding()
-                    .padding(horizontal = Space.Page)
-                    .padding(top = Space.Lg, bottom = 30.dp),
-                verticalArrangement = Arrangement.spacedBy(Space.Md)
-            ) {
-                BrandMark(
-                    Modifier.align(Alignment.CenterHorizontally),
-                    inverse = true,
-                    animated = true,
-                    active = isActive,
-                    repeatIntervalMs = 5200L
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Halo, $name!", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                        if (vm.profile?.isAdmin == true) {
-                            Text(
-                                vm.profile?.roleLabel?.uppercase() ?: "SUPER ADMIN",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                modifier = Modifier
-                                    .clip(Radius.Pill)
-                                    .background(HolidayColors.Promo)
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
+    val listState = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize().background(HolidayColors.Background),
+            contentPadding = PaddingValues(bottom = Space.Xxl + navInset + 16.dp)
+        ) {
+            item(key = "header") {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(HomeHeaderBrush)
+                        .statusBarsPadding()
+                        .padding(horizontal = Space.Page)
+                        .padding(top = Space.Lg, bottom = 30.dp),
+                    verticalArrangement = Arrangement.spacedBy(Space.Md)
+                ) {
+                    BrandMark(
+                        Modifier.align(Alignment.CenterHorizontally),
+                        inverse = true,
+                        animated = true,
+                        active = isActive,
+                        repeatIntervalMs = 5200L
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Halo, $name!", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                            if (vm.profile?.isAdmin == true) {
+                                Text(
+                                    vm.profile?.roleLabel?.uppercase() ?: "SUPER ADMIN",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .clip(Radius.Pill)
+                                        .background(HolidayColors.Promo)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        CircleIconButton(Icons.Outlined.Notifications, "Notifikasi", {
+                            if (vm.signedIn) nav.navigate(Route.Notifications) else nav.needLogin(vm, Route.Notifications)
+                        }, inverse = true)
+                        ProfileAvatar(
+                            name = vm.profile?.name,
+                            avatarPath = vm.profile?.avatar,
+                            size = 46.dp,
+                            inverse = true,
+                            onClick = { nav.openTab(vm, Tab.Account) },
+                            contentDescriptionLabel = "Akun"
+                        )
+                    }
+                }
+            }
+
+            item(key = "hero") {
+                Box(Modifier.offset(y = (-14).dp).padding(horizontal = Space.Page)) {
+                    HeroRecommendationCarousel(vm, isActive && !listState.isScrollInProgress) { slide ->
+                        val current = vm.search
+                        val updated = when (slide.kind) {
+                            "Pesawat" -> vm.switchKind(current, "Pesawat").copy(origin = "CGK", dest = slide.destCode ?: "DPS")
+                            "Kereta" -> vm.switchKind(current, "Kereta").copy(origin = "GMR", dest = "YK")
+                            else -> current.copy(kind = "Hotel", city = slide.cityId ?: current.city, hotelId = "")
+                        }
+                        vm.commitSearch(updated)
+                        nav.navigate(Route.Results)
+                    }
+                }
+            }
+
+            item(key = "searchBar") {
+                Row(
+                    Modifier
+                        .padding(horizontal = Space.Page)
+                        .padding(bottom = Space.Lg)
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clip(Radius.Pill)
+                        .background(HolidayColors.Surface)
+                        .border(1.dp, HolidayColors.OutlineSoft, Radius.Pill)
+                        .clickable(role = Role.Button, onClickLabel = "Buka pencarian") { nav.openTab(vm, Tab.Explore) }
+                        .padding(horizontal = Space.Lg, vertical = Space.Md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.Md)
+                ) {
+                    Icon(Icons.Outlined.Search, null, tint = HolidayColors.Brand)
+                    Text("Cari kota / hotel / maskapai / stasiun", style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
+                }
+            }
+
+            item(key = "searchSection") {
+                HomeSearchSection(vm, nav)
+            }
+
+            if (recent != null) {
+                item(key = "recent") {
+                    Column(
+                        Modifier.padding(horizontal = Space.Page).padding(bottom = Space.Lg),
+                        verticalArrangement = Arrangement.spacedBy(Space.Md)
+                    ) {
+                        SectionTitle("Lanjutkan pencarian")
+                        HolidayCard(onClick = { vm.commitSearch(recent); nav.navigate(Route.Results) }, padding = Space.Md) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
+                                Box(Modifier.size(40.dp).clip(Radius.Md).background(HolidayColors.Mist), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Outlined.History, null, tint = HolidayColors.Brand)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text("${recent.kind} di ${vm.place(recent)}", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
+                                    Text(vm.summary(recent).substringAfter(" · "), style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
+                                }
+                            }
                         }
                     }
-                    CircleIconButton(Icons.Outlined.Notifications, "Notifikasi", {
-                        if (vm.signedIn) nav.navigate(Route.Notifications) else nav.needLogin(vm, Route.Notifications)
-                    }, inverse = true)
-                    ProfileAvatar(
-                        name = vm.profile?.name,
-                        avatarPath = vm.profile?.avatar,
-                        size = 46.dp,
-                        inverse = true,
-                        onClick = { nav.openTab(vm, Tab.Account) },
-                        contentDescriptionLabel = "Akun"
-                    )
                 }
             }
-        }
 
-        item(key = "hero") {
-            Box(Modifier.offset(y = (-14).dp).padding(horizontal = Space.Page)) {
-                HeroRecommendationCarousel(vm, isActive) { slide ->
-                    val current = vm.search
-                    val updated = when (slide.kind) {
-                        "Pesawat" -> vm.switchKind(current, "Pesawat").copy(dest = slide.destCode ?: "DPS")
-                        else -> current.copy(kind = "Hotel", city = slide.cityId ?: current.city, hotelId = "")
-                    }
-                    vm.commitSearch(updated)
-                    nav.navigate(Route.Results)
-                }
-            }
-        }
-
-        item(key = "searchBar") {
-            Row(
-                Modifier
-                    .padding(horizontal = Space.Page)
-                    .padding(bottom = Space.Lg)
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .clip(Radius.Pill)
-                    .background(HolidayColors.Surface)
-                    .border(1.dp, HolidayColors.OutlineSoft, Radius.Pill)
-                    .clickable(role = Role.Button, onClickLabel = "Buka pencarian") { nav.openTab(vm, Tab.Explore) }
-                    .padding(horizontal = Space.Lg, vertical = Space.Md),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Space.Md)
-            ) {
-                Icon(Icons.Outlined.Search, null, tint = HolidayColors.Brand)
-                Text("Cari kota / hotel / maskapai / stasiun", style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
-            }
-        }
-
-        item(key = "searchSection") {
-            HomeSearchSection(vm, nav)
-        }
-
-        if (recent != null) {
-            item(key = "recent") {
+            item(key = "promo") {
                 Column(
                     Modifier.padding(horizontal = Space.Page).padding(bottom = Space.Lg),
                     verticalArrangement = Arrangement.spacedBy(Space.Md)
                 ) {
-                    SectionTitle("Lanjutkan pencarian")
-                    HolidayCard(onClick = { vm.commitSearch(recent); nav.navigate(Route.Results) }, padding = Space.Md) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
-                            Box(Modifier.size(40.dp).clip(Radius.Md).background(HolidayColors.Mist), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Outlined.History, null, tint = HolidayColors.Brand)
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text("${recent.kind} di ${vm.place(recent)}", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
-                                Text(vm.summary(recent).substringAfter(" · "), style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
-                            }
+                    SectionTitle("Promo spesial untukmu")
+                    PromoCarousel(isActive && !listState.isScrollInProgress)
+                }
+            }
+
+            item(key = "hotelsTitle") {
+                Box(Modifier.padding(horizontal = Space.Page).padding(bottom = Space.Md)) {
+                    SectionTitle("Hotel populer", action = "Lihat semua", onAction = {
+                        vm.commitSearch(vm.search.copy(kind = "Hotel", hotelId = "")); nav.navigate(Route.Results)
+                    })
+                }
+            }
+
+            itemsIndexed(hotelRows, key = { i, _ -> "hotelRow-$i" }) { _, pair ->
+                Row(
+                    Modifier.padding(horizontal = Space.Page).padding(bottom = Space.Md),
+                    horizontalArrangement = Arrangement.spacedBy(Space.Md)
+                ) {
+                    pair.forEach { h -> HotelTile(vm, h, Modifier.weight(1f)) { nav.navigate(Route.hotel(h.code)) } }
+                    if (pair.size == 1) Box(Modifier.weight(1f))
+                }
+            }
+
+            item(key = "citiesTitle") {
+                Box(Modifier.padding(horizontal = Space.Page).padding(top = Space.Xs, bottom = Space.Md)) {
+                    SectionTitle("Destinasi populer")
+                }
+            }
+
+            itemsIndexed(cityRows, key = { i, _ -> "cityRow-$i" }) { _, pair ->
+                Row(
+                    Modifier.padding(horizontal = Space.Page).padding(bottom = Space.Md),
+                    horizontalArrangement = Arrangement.spacedBy(Space.Md)
+                ) {
+                    pair.forEach { c ->
+                        CityTile(vm, c, Modifier.weight(1f)) {
+                            vm.commitSearch(vm.search.copy(kind = "Hotel", city = c.code, hotelId = "")); nav.navigate(Route.Results)
                         }
                     }
+                    if (pair.size == 1) Box(Modifier.weight(1f))
                 }
             }
         }
-
-        item(key = "promo") {
-            Column(
-                Modifier.padding(horizontal = Space.Page).padding(bottom = Space.Lg),
-                verticalArrangement = Arrangement.spacedBy(Space.Md)
-            ) {
-                SectionTitle("Promo spesial untukmu")
-                PromoCarousel(isActive)
-            }
-        }
-
-        item(key = "hotelsTitle") {
-            Box(Modifier.padding(horizontal = Space.Page).padding(bottom = Space.Md)) {
-                SectionTitle("Hotel populer", action = "Lihat semua", onAction = {
-                    vm.commitSearch(vm.search.copy(kind = "Hotel", hotelId = "")); nav.navigate(Route.Results)
-                })
-            }
-        }
-
-        itemsIndexed(hotelRows, key = { i, _ -> "hotelRow-$i" }) { _, pair ->
-            Row(
-                Modifier.padding(horizontal = Space.Page).padding(bottom = Space.Md),
-                horizontalArrangement = Arrangement.spacedBy(Space.Md)
-            ) {
-                pair.forEach { h -> HotelTile(vm, h, Modifier.weight(1f)) { nav.navigate(Route.hotel(h.code)) } }
-                if (pair.size == 1) Box(Modifier.weight(1f))
-            }
-        }
-
-        item(key = "citiesTitle") {
-            Box(Modifier.padding(horizontal = Space.Page).padding(top = Space.Xs, bottom = Space.Md)) {
-                SectionTitle("Destinasi populer")
-            }
-        }
-
-        itemsIndexed(cityRows, key = { i, _ -> "cityRow-$i" }) { _, pair ->
-            Row(
-                Modifier.padding(horizontal = Space.Page).padding(bottom = Space.Md),
-                horizontalArrangement = Arrangement.spacedBy(Space.Md)
-            ) {
-                pair.forEach { c ->
-                    CityTile(vm, c, Modifier.weight(1f)) {
-                        vm.commitSearch(vm.search.copy(kind = "Hotel", city = c.code, hotelId = "")); nav.navigate(Route.Results)
-                    }
-                }
-                if (pair.size == 1) Box(Modifier.weight(1f))
-            }
-        }
+        StatusBarStrip()
     }
 }
 
@@ -718,7 +733,7 @@ internal fun HotelTile(vm: HolidayViewModel, h: JSONObject, modifier: Modifier =
             .border(1.dp, HolidayColors.OutlineSoft.copy(alpha = .6f), Radius.Xl)
     ) {
         Box(Modifier.fillMaxWidth().height(112.dp)) {
-            Photo(vm.catalog.picture(h.getString("s")), null, Modifier.fillMaxSize())
+            Photo(vm.catalog.cover(h), null, Modifier.fillMaxSize())
             ScoreBadge(score(h.getDouble("sk")), Modifier.align(Alignment.TopEnd).padding(Space.Sm))
         }
         Column(Modifier.padding(Space.Md), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -743,7 +758,7 @@ private fun CityTile(vm: HolidayViewModel, c: JSONObject, modifier: Modifier, on
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xFF0A2540).copy(alpha = .45f), Color(0xFF0A2540).copy(alpha = .85f))))
+                .background(Brush.verticalGradient(.35f to Color.Transparent, .62f to Color(0xFF0A2540).copy(alpha = .45f), 1f to Color(0xFF0A2540).copy(alpha = .85f)))
         )
         Column(Modifier.align(Alignment.BottomStart).padding(Space.Md)) {
             Text(c.displayName, style = MaterialTheme.typography.titleMedium, color = Color.White)

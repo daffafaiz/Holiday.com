@@ -263,7 +263,7 @@ private fun HotelResultCard(vm: HolidayViewModel, item: ResultItem, onClick: () 
     val best = item.best
     HolidayCard(onClick = onClick, padding = Space.Md) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
-            Photo(vm.catalog.picture(h.getString("s")), null, Modifier.width(96.dp).height(116.dp).clip(Radius.Md))
+            Photo(vm.catalog.cover(h), null, Modifier.width(96.dp).height(116.dp).clip(Radius.Md), thumbnail = true)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f)) {
@@ -690,7 +690,7 @@ private fun PriceMap(city: String, items: List<ResultItem>, selected: String?, o
 private fun MapPreview(vm: HolidayViewModel, h: JSONObject, rate: Rate, onOpen: () -> Unit) {
     HolidayCard(padding = Space.Md) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
-            Photo(vm.catalog.picture(h.getString("s")), null, Modifier.width(96.dp).height(104.dp).clip(Radius.Lg))
+            Photo(vm.catalog.cover(h), null, Modifier.width(96.dp).height(104.dp).clip(Radius.Lg), thumbnail = true)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f)) {

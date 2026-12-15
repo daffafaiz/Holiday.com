@@ -163,7 +163,7 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
         catch (e: CancellationException) { throw e } catch (e: Exception) { Load.Failed(e.message ?: "Kamar tidak terbaca.") }
     }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    val photos = remember(id) { listOf(vm.catalog.picture(h.getString("s")), R.drawable.kamar, R.drawable.resto, R.drawable.kolam).distinct() }
+    val photos = remember(id) { vm.catalog.gallery(h) }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { photos.size })
     val scope = rememberCoroutineScope()
     @Suppress("UNUSED_VARIABLE") val rev = vm.revision
@@ -181,7 +181,8 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
         }) {
         Box(Modifier.fillMaxWidth().height(206.dp).clip(Radius.Xl)) {
             HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { idx ->
-                Photo(photos[idx], "Foto ${h.displayName} ${idx + 1}", Modifier.fillMaxSize())
+                val photo = photos[idx]
+                Photo(photo.image, "${photo.title} · ${h.displayName}", Modifier.fillMaxSize())
             }
             Box(Modifier.align(Alignment.TopEnd).padding(Space.Md).size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .95f))
                 .clickable(role = Role.Button, onClickLabel = if (saved) "Hapus dari tersimpan" else "Simpan hotel") {
@@ -190,18 +191,18 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
                 Icon(if (saved) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null,
                     tint = if (saved) HolidayColors.Error else HolidayColors.Ink)
             }
-            Text("${pagerState.currentPage + 1} / ${photos.size} foto", style = MaterialTheme.typography.labelSmall, color = Color.White,
+            Text("${photos[pagerState.currentPage].title}  ·  ${pagerState.currentPage + 1}/${photos.size}", style = MaterialTheme.typography.labelSmall, color = Color.White,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(Space.Md).clip(Radius.Pill)
                     .background(HolidayColors.Deep.copy(alpha = .85f)).padding(horizontal = Space.Md, vertical = Space.Xs))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
             photos.forEachIndexed { i, res ->
                 val activeThumb = i == pagerState.currentPage
-                Photo(res, null, Modifier.weight(1f).height(64.dp).clip(Radius.Lg)
+                Photo(res.image, res.title, Modifier.weight(1f).height(64.dp).clip(Radius.Lg)
                     .border(if (activeThumb) 2.5.dp else 1.dp, if (activeThumb) HolidayColors.Brand else HolidayColors.OutlineSoft, Radius.Lg)
-                    .clickable(role = Role.Button, onClickLabel = "Lihat foto ${i + 1}") {
+                    .clickable(role = Role.Button, onClickLabel = "Lihat ${res.title.lowercase()}") {
                         scope.launch { pagerState.animateScrollToPage(i) }
-                    })
+                    }, thumbnail = true)
             }
         }
         Row(verticalAlignment = Alignment.Top) {
@@ -358,7 +359,7 @@ internal fun BookerScreen(vm: HolidayViewModel, nav: NavController) {
                 val scene = d.product.optString("s")
                 if (scene.isNotEmpty()) {
                     if (o.isHotel) {
-                        Photo(vm.catalog.picture(scene), o.title, Modifier.size(80.dp).clip(Radius.Md))
+                        Photo(vm.catalog.cover(d.product), o.title, Modifier.size(80.dp).clip(Radius.Md))
                     } else {
                         Box(
                             Modifier

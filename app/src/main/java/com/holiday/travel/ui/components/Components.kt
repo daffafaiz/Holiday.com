@@ -58,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -395,19 +396,17 @@ fun Photo(
     @DrawableRes id: Int,
     description: String?,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    thumbnail: Boolean = false
 ) {
     val context = LocalContext.current
-    val cached = PhotoCache.peek(id)
-    if (cached != null) {
-        Image(bitmap = cached, contentDescription = description, modifier = modifier, contentScale = contentScale)
-    } else {
-        val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = id) {
-            value = PhotoCache.load(context.applicationContext, id)
-        }
-        val bmp = bitmap
-        if (bmp != null) {
-            Image(bitmap = bmp, contentDescription = description, modifier = modifier, contentScale = contentScale)
+    key(id, thumbnail) {
+        val cached = PhotoCache.peek(id, thumbnail)
+        val bitmap = cached ?: produceState<ImageBitmap?>(initialValue = null) {
+            value = PhotoCache.load(context.applicationContext, id, thumbnail)
+        }.value
+        if (bitmap != null) {
+            Image(bitmap = bitmap, contentDescription = description, modifier = modifier, contentScale = contentScale)
         } else {
             Box(modifier.background(HolidayColors.SurfaceLow))
         }
@@ -426,11 +425,11 @@ fun ProfileAvatar(
     contentDescriptionLabel: String = "Profil"
 ) {
     val path = avatarPath.orEmpty()
-    val cached = PhotoCache.peekFile(path)
-    val loaded by produceState<ImageBitmap?>(initialValue = cached, key1 = path) {
-        value = if (path.isBlank()) null else PhotoCache.peekFile(path) ?: PhotoCache.loadFile(path)
+    val bmp = key(path) {
+        PhotoCache.peekFile(path) ?: produceState<ImageBitmap?>(initialValue = null) {
+            value = PhotoCache.loadFile(path)
+        }.value
     }
-    val bmp = cached ?: loaded
     val borderColor = if (inverse) Color.White.copy(alpha = 0.65f) else HolidayColors.Brand.copy(alpha = 0.30f)
     val bgColor = if (inverse) HolidayColors.Deep else HolidayColors.Mist
     val textColor = if (inverse) Color.White else HolidayColors.Deep

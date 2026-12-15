@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -22,25 +23,23 @@ import java.util.UUID
 
 internal enum class OtpPurpose { Login, SignUp, ChangeEmail }
 
-internal data class SeedTestAccount(
+private data class SeedTestAccount(
     val id: String,
     val email: String,
     val password: String,
     val fullName: String,
     val phone: String,
-    val role: String,
-    val shortLabel: String
+    val role: String
 )
 
-internal val PRE_REGISTERED_TEST_ACCOUNTS = listOf(
+private val testAccounts = if (!BuildConfig.DEBUG) emptyList() else listOf(
     SeedTestAccount(
         id = "00000000-0000-4000-8000-000000000001",
         email = "admin@holiday.com",
         password = "password123",
         fullName = "Super Admin",
         phone = "+628110000001",
-        role = "super_admin",
-        shortLabel = "Super Admin"
+        role = "super_admin"
     ),
     SeedTestAccount(
         id = "00000000-0000-4000-8000-000000000002",
@@ -48,8 +47,7 @@ internal val PRE_REGISTERED_TEST_ACCOUNTS = listOf(
         password = "password123",
         fullName = "Hakeem",
         phone = "+628120000002",
-        role = "user",
-        shortLabel = "Hakeem"
+        role = "user"
     ),
     SeedTestAccount(
         id = "00000000-0000-4000-8000-000000000003",
@@ -57,8 +55,7 @@ internal val PRE_REGISTERED_TEST_ACCOUNTS = listOf(
         password = "password123",
         fullName = "Nisrinna",
         phone = "+628130000003",
-        role = "user",
-        shortLabel = "Nisrinna"
+        role = "user"
     )
 )
 
@@ -146,6 +143,7 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val loaded = runCatching { bookings.list(me) }.getOrDefault(emptyList())
             withContext(Dispatchers.Main) {
+                if (owner != me) return@withContext
                 ordersCache = loaded
                 ordersWarm = true
             }
@@ -155,6 +153,7 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Akun & Supabase Auth ----------
     var pendingOtp by mutableStateOf<PendingOtp?>(null)
         private set
+    @Volatile
     private var supabaseSession: SupabaseSession? = account.loadSupabaseSession()
     /** Rute yang dibuka setelah masuk (untuk Protected Routes), misalnya data pemesan / pesanan / ubah profil. */
     var afterLogin: String? = null
@@ -163,7 +162,12 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
     fun finishOnboarding() { account.onboarded = true }
 
     fun refreshProfile() {
+        val previousOwner = owner
         profile = account.current
+        if (owner != previousOwner) {
+            ordersCache = emptyList()
+            ordersWarm = false
+        }
         motionReduced = account.preference("motion")
         savedIdsCache = readSavedIds()
         touch()
@@ -173,23 +177,22 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Pastikan JWT sesi Supabase masih valid (refresh otomatis bila hampir kedaluwarsa). */
     private suspend fun validAccessToken(): String? {
-        val current = supabaseSession ?: account.loadSupabaseSession() ?: return null
-        supabaseSession = current
+        val current = supabaseSession ?: return null
         if (!current.isExpiringSoon()) return current.accessToken
         val refreshed = SupabaseClient.refreshSession(current.refreshToken).getOrNull()
-        if (refreshed != null) {
+        return withContext(Dispatchers.Main) {
+            if (refreshed == null || supabaseSession !== current) return@withContext null
             supabaseSession = refreshed
             account.saveSupabaseSession(refreshed)
-            return refreshed.accessToken
+            refreshed.accessToken
         }
-        return null
     }
 
     /** Dipanggil saat Splash: validasi & segarkan sesi Supabase persisten sebelum membuka halaman. */
     suspend fun restoreSession(): Boolean = withContext(Dispatchers.IO) {
         val stored = supabaseSession ?: account.loadSupabaseSession()
         if (stored == null) {
-            // Pastikan tidak ada sesi lokal yatim bila tidak memakai sesi Supabase yang sah
+            if (!BuildConfig.DEBUG && account.current != null) account.logout()
             withContext(Dispatchers.Main) { refreshProfile() }
             return@withContext profile != null
         }
@@ -209,28 +212,38 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             stored
         }
-        supabaseSession = active
-        account.saveSupabaseSession(active)
         applyRemoteSession(active)
         true
     }
 
-    private suspend fun applyRemoteSession(session: SupabaseSession) {
+    private suspend fun applyRemoteSession(session: SupabaseSession) = withContext(Dispatchers.IO) {
         supabaseSession = session
         account.saveSupabaseSession(session)
         val cloud = SupabaseClient.fetchProfile(session.accessToken, session.user.id)
+        val saved = account.saved(session.user.id)
+        // Saat server tidak terjangkau, data di HP lebih baru daripada metadata dari login terakhir.
+        val local = saved.takeIf { cloud == null }
         val mergedName = cloud?.fullName?.ifBlank { null }
+            ?: local?.name?.ifBlank { null }
             ?: session.user.fullName.ifBlank { null }
             ?: ""
         val mergedPhone = cloud?.phone?.ifBlank { null }
+            ?: local?.phone?.ifBlank { null }
             ?: session.user.phone.ifBlank { null }
             ?: ""
-        val mergedAvatar = cloud?.avatarUrl?.ifBlank { null }
-            ?: session.user.avatarUrl.ifBlank { null }
-            ?: ""
+        // Foto hanya disimpan di HP. Foto Google dipakai sekali, saat akun pertama masuk di HP ini.
+        val mergedAvatar = if (saved != null) saved.avatar else cloud?.avatarUrl?.ifBlank { null } ?: session.user.avatarUrl
         val mergedRole = session.user.role.takeIf { it != "user" }
             ?: cloud?.role?.ifBlank { null }
             ?: "user"
+        if (cloud == null) {
+            // Saat pembacaan gagal, jangan menimpa perubahan profil yang sudah tersimpan.
+            SupabaseClient.upsertProfile(
+                session.accessToken, session.user.id, session.user.email,
+                mergedName, mergedPhone, session.user.avatarUrl, insertOnly = true
+            )
+        }
+        if (supabaseSession !== session) return@withContext
         account.syncSupabaseUser(
             remoteId = session.user.id,
             verifiedEmail = session.user.email,
@@ -249,8 +262,8 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
             applyRemoteSession(remote.getOrThrow())
             return Result.success(Unit)
         }
-        // Fallback otomatis untuk 3 akun uji coba terdaftar jika skrip SQL seed belum dijalankan di Supabase
-        val seeded = PRE_REGISTERED_TEST_ACCOUNTS.firstOrNull {
+        // Akun simulasi hanya tersedia dalam build debug.
+        val seeded = testAccounts.firstOrNull {
             it.email == cleanEmail && it.password == password
         }
         if (seeded != null) {
@@ -323,7 +336,7 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
             when (challenge.purpose) {
                 OtpPurpose.ChangeEmail -> {
                     profile?.let { p ->
-                        SupabaseClient.upsertProfile(session.accessToken, session.user.id, session.user.email, p.name, p.phone, p.avatar)
+                        SupabaseClient.upsertProfile(session.accessToken, session.user.id, session.user.email, p.name, p.phone)
                     }
                     OtpOutcome.EmailChanged
                 }
@@ -341,20 +354,10 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Mulai OAuth PKCE (Google / Apple). Mengecek status provider di Supabase secara langsung terlebih dahulu. */
+    /** Mulai OAuth PKCE dari provider yang tersedia pada halaman masuk. */
     suspend fun prepareOAuthUrl(provider: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val enabled = SupabaseClient.isProviderEnabled(provider)
-            if (!enabled) {
-                val label = provider.replaceFirstChar { it.uppercase() }
-                val callbackUrl = "${BuildConfig.SUPABASE_URL.trimEnd('/')}/auth/v1/callback"
-                val extra = if (provider.equals("google", ignoreCase = true)) {
-                    "Buat OAuth Client ID (Web application) di Google Cloud Console dengan Authorized Redirect URI:\n$callbackUrl\n\nLalu masukkan Client ID & Client Secret di Supabase Dashboard → Authentication → Providers → Google."
-                } else {
-                    "Siapkan Services ID, Team ID, Key ID, dan Private Key (.p8) dari Apple Developer Portal dengan Return URL:\n$callbackUrl\n\nLalu aktifkan di Supabase Dashboard → Authentication → Providers → Apple."
-                }
-                error("Provider $label belum diaktifkan di Supabase Dashboard.\n\n$extra\n\nPastikan juga Redirect URL aplikasi ditambahkan di Authentication → URL Configuration:\n${SupabaseClient.REDIRECT_URI}")
-            }
+            require(provider == "google" || provider == "apple")
             val (url, verifier) = SupabaseClient.createPkceOAuthRequest(provider)
             account.savePkceVerifier(verifier)
             url
@@ -363,20 +366,20 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Tangani deep link callback `holiday://auth-callback` dari Google / Apple OAuth PKCE. */
     suspend fun handleAuthCallback(uri: android.net.Uri): Result<Unit> = withContext(Dispatchers.IO) {
+        finishingOAuth = true
         runCatching {
-            val errDesc = uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error")
-            if (!errDesc.isNullOrBlank()) error(errDesc)
-            val code = uri.getQueryParameter("code")
-            val session = if (!code.isNullOrBlank()) {
-                val verifier = account.consumePkceVerifier()
-                    ?: error("Sesi verifikasi PKCE kedaluwarsa. Coba masuk ulang.")
-                SupabaseClient.exchangePkceCode(code, verifier).getOrThrow()
-            } else {
-                SupabaseClient.parseImplicitCallback(uri).getOrThrow()
-            }
+            require(uri.scheme == "holiday" && uri.authority == "auth-callback" && uri.path.orEmpty().trim('/').isEmpty())
+            require(uri.getQueryParameter("error") == null)
+            val code = requireNotNull(uri.getQueryParameter("code")?.takeIf { it.isNotBlank() })
+            val verifier = requireNotNull(account.consumePkceVerifier())
+            val session = SupabaseClient.exchangePkceCode(code, verifier).getOrThrow()
             applyRemoteSession(session)
-        }
+        }.also { finishingOAuth = false }
     }
+
+    /** Benar selama kode dari browser ditukar menjadi sesi, agar layar masuk menampilkan proses. */
+    var finishingOAuth by mutableStateOf(false)
+        private set
 
     var pendingEmail = ""
         private set
@@ -401,54 +404,60 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         syncProfileToCloudAsync(cleanName, cleanPhone)
     }
 
-    private fun syncProfileToCloudAsync(fullName: String, phone: String, avatarUrl: String = "") {
+    private fun syncProfileToCloudAsync(fullName: String, phone: String) {
         val p = profile ?: return
         viewModelScope.launch(Dispatchers.IO) {
             val jwt = validAccessToken() ?: return@launch
+            if (owner != p.id) return@launch
             SupabaseClient.updateAuthUserMetadata(jwt, fullName, phone)
-            SupabaseClient.upsertProfile(jwt, p.id, p.email, fullName, phone, avatarUrl)
+            SupabaseClient.upsertProfile(jwt, p.id, p.email, fullName, phone)
         }
     }
 
     fun updateAvatar(path: String) {
         val old = profile?.avatar.orEmpty()
-        val currentProfile = profile
         account.setAvatar(path)
         com.holiday.travel.ui.components.PhotoCache.evictFile(old)
         if (path.isNotBlank()) com.holiday.travel.ui.components.PhotoCache.evictFile(path)
         refreshProfile()
-        // Unggah foto profil ke Supabase Storage bucket `avatars` bila online
-        if (currentProfile != null && path.isNotBlank()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                val jwt = validAccessToken() ?: return@launch
-                val bytes = runCatching { java.io.File(path).readBytes() }.getOrNull() ?: return@launch
-                SupabaseClient.uploadAvatar(jwt, currentProfile.id, bytes).onSuccess { publicUrl ->
-                    SupabaseClient.upsertProfile(jwt, currentProfile.id, currentProfile.email, currentProfile.name, currentProfile.phone, publicUrl)
-                }
-            }
-        }
     }
 
-    fun logout() {
+    fun logout(allDevices: Boolean = false) {
         val token = supabaseSession?.accessToken
         supabaseSession = null
+        afterLogin = null
+        pendingOtp = null
+        pendingEmail = ""
+        draft = null
+        activeTab = com.holiday.travel.ui.components.Tab.Home
         account.logout()
-        draft = null
         refreshProfile()
         if (!token.isNullOrBlank()) {
-            viewModelScope.launch(Dispatchers.IO) { SupabaseClient.signOut(token) }
+            viewModelScope.launch(Dispatchers.IO) { SupabaseClient.signOut(token, allDevices) }
         }
     }
 
-    fun deleteAccount() {
-        val token = supabaseSession?.accessToken
-        supabaseSession = null
-        owner?.let { bookings.anonymize(it) }
-        account.delete()
-        draft = null
-        refreshProfile()
-        if (!token.isNullOrBlank()) {
-            viewModelScope.launch(Dispatchers.IO) { SupabaseClient.signOut(token) }
+    /**
+     * Hapus akun di server lebih dulu, baru data di HP. Bila server gagal, data di HP tetap utuh.
+     * Tidak bisa dibatalkan di tengah jalan agar keduanya tidak berbeda keadaan.
+     */
+    suspend fun deleteAccount(onDeleted: () -> Unit): Result<Unit> = withContext(NonCancellable) {
+        runCatching {
+            val id = requireNotNull(owner)
+            // Akun simulasi pada build debug tidak punya sesi server.
+            if (supabaseSession != null) {
+                val jwt = requireNotNull(validAccessToken())
+                SupabaseClient.deleteAccount(jwt).getOrThrow()
+            }
+            withContext(Dispatchers.IO) {
+                bookings.anonymize(id)
+                account.delete()
+            }
+            withContext(Dispatchers.Main.immediate) {
+                supabaseSession = null
+                logout()
+                onDeleted()
+            }
         }
     }
 
@@ -639,10 +648,13 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
     fun order(id: String): LocalOrder? = owner?.let { bookings.get(it, id) }
 
     suspend fun loadOrders(): List<LocalOrder> = withContext(Dispatchers.IO) {
-        (owner?.let { bookings.list(it) } ?: emptyList()).also { loaded ->
-            withContext(Dispatchers.Main) {
+        val me = owner ?: return@withContext emptyList()
+        val loaded = bookings.list(me)
+        withContext(Dispatchers.Main) {
+            if (owner != me) emptyList() else {
                 ordersCache = loaded
                 ordersWarm = true
+                loaded
             }
         }
     }
@@ -661,7 +673,6 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         if (ok) {
             touch()
             announce(id, "Voucher sudah terbit")
-            syncOrderToCloudAsync(id)
         }
         return ok
     }
@@ -671,18 +682,8 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         if (ok) {
             touch()
             announce(id, "Pesanan tunai diajukan")
-            syncOrderToCloudAsync(id)
         }
         return ok
-    }
-
-    private fun syncOrderToCloudAsync(orderId: String) {
-        val uid = owner ?: return
-        val o = order(orderId) ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            val jwt = validAccessToken() ?: return@launch
-            SupabaseClient.syncOrder(jwt, uid, o)
-        }
     }
 
     private fun announce(id: String, title: String) {

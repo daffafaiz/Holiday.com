@@ -26,17 +26,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import androidx.navigation.NavType
@@ -81,6 +76,7 @@ import com.holiday.travel.ui.screens.Route
 import com.holiday.travel.ui.screens.SavedScreen
 import com.holiday.travel.ui.screens.SecurityScreen
 import com.holiday.travel.ui.screens.SettingsScreen
+import com.holiday.travel.ui.screens.SplashContent
 import com.holiday.travel.ui.screens.SplashScreen
 import com.holiday.travel.ui.screens.StatusIcons
 import com.holiday.travel.ui.screens.SuccessScreen
@@ -90,15 +86,13 @@ import com.holiday.travel.ui.screens.VoucherScreen
 import com.holiday.travel.ui.screens.afterSignIn
 import com.holiday.travel.ui.screens.openTab
 import com.holiday.travel.ui.theme.HolidayColors
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import kotlinx.coroutines.delay
+import com.holiday.travel.ui.screens.resetToLogin
 
 /**
  * Akar aplikasi:
  * - Menangani callback OAuth PKCE Supabase (`holiday://auth-callback`)
  * - Menjaga seluruh rute terproteksi lewat guard `RequireAuth`
- * - Mempertahankan 5 tab utama hangat di memori untuk Liquid Glass bottom nav 60/120fps
+ * - Menyimpan posisi gulir setiap tab tanpa merender tab yang tersembunyi.
  */
 @Composable
 internal fun HolidayApp(
@@ -116,21 +110,19 @@ internal fun HolidayApp(
         else -> null
     }
     val still = vm.motionReduced
-    val haze = remember { HazeState() }
     val pushEase = remember { tween<IntOffset>(210, easing = FastOutSlowInEasing) }
 
     // Tangani callback OAuth Google/Apple Supabase (`holiday://auth-callback?code=...`)
     LaunchedEffect(authCallback) {
         val uri = authCallback ?: return@LaunchedEffect
+        val result = vm.handleAuthCallback(uri)
+        if (result.isSuccess) {
+            nav.afterSignIn(vm)
+        } else {
+            if (nav.currentDestination?.route == Route.Splash) nav.resetToLogin()
+            snack.showSnackbar("Belum berhasil masuk. Coba lagi atau gunakan email.")
+        }
         onAuthCallbackConsumed()
-        vm.handleAuthCallback(uri)
-            .onSuccess {
-                snack.showSnackbar("Berhasil masuk ke akun Holiday.com")
-                nav.afterSignIn(vm)
-            }
-            .onFailure {
-                snack.showSnackbar(it.message ?: "Login OAuth gagal. Coba lagi.")
-            }
     }
 
     CompositionLocalProvider(
@@ -146,7 +138,7 @@ internal fun HolidayApp(
             },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
-                Box(Modifier.fillMaxSize().hazeSource(haze)) {
+                Box(Modifier.fillMaxSize()) {
                     NavHost(
                         nav, startDestination = Route.Splash,
                         modifier = Modifier.fillMaxSize(),
@@ -164,7 +156,7 @@ internal fun HolidayApp(
                         },
                     ) {
                         // ---------- Rute Publik ----------
-                        composable(Route.Splash) { SplashScreen(vm, nav) }
+                        composable(Route.Splash) { if (authCallback == null) SplashScreen(vm, nav) else SplashContent() }
                         composable(Route.Onboarding) { OnboardingScreen(vm, nav) }
                         composable(Route.Login) { LoginScreen(vm, nav) }
                         composable(Route.Otp) { OtpScreen(vm, nav) }
@@ -240,7 +232,11 @@ internal fun HolidayApp(
                             RequireAuth(vm, nav, Route.Security) { SecurityScreen(vm, nav) }
                         }
                         composable(Route.Logout) {
-                            RequireAuth(vm, nav, Route.Logout) { LogoutScreen(vm, nav) }
+                            // Konfirmasi keluar tidak boleh menjadi tujuan setelah masuk.
+                            if (vm.signedIn) LogoutScreen(vm, nav)
+                            else LaunchedEffect(Unit) {
+                                if (nav.currentDestination?.route == Route.Logout) nav.resetToLogin()
+                            }
                         }
                     }
                 }
@@ -250,7 +246,7 @@ internal fun HolidayApp(
                     enter = slideInVertically { it } + fadeIn(tween(180)),
                     exit = slideOutVertically { it } + fadeOut(tween(140))
                 ) {
-                    GlassNav(tab, haze) { nav.openTab(vm, it) }
+                    GlassNav(tab) { nav.openTab(vm, it) }
                 }
             }
         }
@@ -270,8 +266,9 @@ private fun RequireAuth(
     content: @Composable () -> Unit
 ) {
     val signedIn = vm.signedIn
+    val entry = remember { nav.currentBackStackEntry }
     LaunchedEffect(signedIn, returnRoute) {
-        if (!signedIn) {
+        if (!signedIn && entry != null && entry === nav.currentBackStackEntry) {
             vm.afterLogin = returnRoute
             val blockedRoute = nav.currentDestination?.route
             nav.navigate(Route.Login) {
@@ -288,58 +285,17 @@ private fun RequireAuth(
 @Composable
 private fun MainTabsScreen(vm: HolidayViewModel, nav: NavController) {
     val active = vm.activeTab
-    val mounted = remember { mutableStateListOf(active) }
-
-    LaunchedEffect(active) {
-        if (active !in mounted) mounted.add(active)
-    }
-
-    LaunchedEffect(Unit) {
-        delay(380)
-        Tab.entries.forEach { t ->
-            if (t !in mounted) {
-                mounted.add(t)
-                delay(70)
-            }
-        }
-    }
-
+    val tabs = key(vm.owner) { rememberSaveableStateHolder() }
     BackHandler(enabled = active != Tab.Home) { vm.activeTab = Tab.Home }
     StatusIcons(dark = active != Tab.Home)
-
     CompositionLocalProvider(LocalManageStatusBar provides false) {
-        Box(Modifier.fillMaxSize()) {
-            mounted.forEach { tab ->
-                key(tab) {
-                    val isCurrent = tab == active
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .zIndex(if (isCurrent) 1f else 0f)
-                            .graphicsLayer { alpha = if (isCurrent) 1f else 0f }
-                            .then(
-                                if (isCurrent) {
-                                    Modifier.pointerInput(Unit) {
-                                        awaitPointerEventScope {
-                                            while (true) {
-                                                awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Modifier.clearAndSetSemantics {}
-                                }
-                            )
-                    ) {
-                        when (tab) {
-                            Tab.Home -> HomeScreen(vm, nav, isActive = isCurrent)
-                            Tab.Orders -> OrdersScreen(vm, nav)
-                            Tab.Explore -> ExploreScreen(vm, nav)
-                            Tab.Saved -> SavedScreen(vm, nav)
-                            Tab.Account -> AccountScreen(vm, nav)
-                        }
-                    }
-                }
+        tabs.SaveableStateProvider(active.route) {
+            when (active) {
+                Tab.Home -> HomeScreen(vm, nav, isActive = true)
+                Tab.Orders -> OrdersScreen(vm, nav)
+                Tab.Explore -> ExploreScreen(vm, nav)
+                Tab.Saved -> SavedScreen(vm, nav)
+                Tab.Account -> AccountScreen(vm, nav)
             }
         }
     }

@@ -20,7 +20,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -54,6 +52,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -85,7 +86,7 @@ import androidx.navigation.NavController
 import com.holiday.travel.HolidayViewModel
 import com.holiday.travel.OtpOutcome
 import com.holiday.travel.OtpPurpose
-import com.holiday.travel.PRE_REGISTERED_TEST_ACCOUNTS
+import com.holiday.travel.SupabaseClient
 import com.holiday.travel.R
 import com.holiday.travel.ui.components.BrandMark
 import com.holiday.travel.ui.components.ButtonKind
@@ -111,8 +112,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.sin
 
 // ---------- HL-01 Splash ----------
@@ -121,11 +120,9 @@ import kotlin.math.sin
 internal fun SplashScreen(vm: HolidayViewModel, nav: NavController) {
     val context = LocalContext.current
     LaunchedEffect(Unit) {
-        // Preload seluruh foto & logo + validasi sesi Supabase Auth secara paralel dengan animasi pesawat
-        val warm = async { PhotoCache.preload(context.applicationContext, vm.catalog.allDrawableIds) }
+        launch { PhotoCache.preload(context.applicationContext, vm.catalog.homePhotos) }
         val sessionValid = async { vm.restoreSession() }
         delay(2200)
-        warm.await()
         if (sessionValid.await() && vm.signedIn) {
             vm.remindTrips()
             nav.goHome(vm)
@@ -138,7 +135,7 @@ internal fun SplashScreen(vm: HolidayViewModel, nav: NavController) {
 }
 
 @Composable
-private fun SplashContent() {
+internal fun SplashContent() {
     LightStatusIcons()
     val still = com.holiday.travel.ui.components.LocalReduceMotion.current
     val density = LocalDensity.current
@@ -298,7 +295,7 @@ private fun OnboardingContent(onSkip: () -> Unit, onNext: () -> Unit) {
     Page(gap = Space.Lg, footer = {
         HolidayButton("Lanjut", onNext)
     }) {
-        Photo(R.drawable.pantai, "Pantai tropis saat matahari terbenam", Modifier.fillMaxWidth().height(224.dp).clip(Radius.Xl))
+        Photo(R.drawable.trip_boarding, "Merencanakan perjalanan dengan peta", Modifier.fillMaxWidth().height(224.dp).clip(Radius.Xl))
         com.holiday.travel.ui.components.MaskRise("Rencanakan liburan dalam satu aplikasi", MaterialTheme.typography.headlineLarge, HolidayColors.Ink)
         Text("Cari hotel, pesawat, dan kereta dalam satu tempat.", style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
         HolidayButton("Lewati", onSkip, kind = ButtonKind.Secondary)
@@ -318,15 +315,23 @@ internal fun LoginScreen(vm: HolidayViewModel, nav: NavController) {
     var fullName by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("+62") }
     var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var oauthBusy by remember { mutableStateOf<String?>(null) }
-    var oauthInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var providers by remember { mutableStateOf(emptySet<String>()) }
+    // Daftar kosong berarti server belum terjangkau. Coba lagi agar tombol muncul setelah koneksi pulih.
+    LaunchedEffect(Unit) {
+        while (true) {
+            providers = SupabaseClient.enabledProviders()
+            if (providers.isNotEmpty()) break
+            delay(5_000)
+        }
+    }
     var legal by remember { mutableStateOf(false) }
 
     fun launchOAuth(provider: String) {
-        if (busy || oauthBusy != null) return
+        if (busy || oauthBusy != null || vm.finishingOAuth) return
         oauthBusy = provider
         scope.launch {
             vm.prepareOAuthUrl(provider)
@@ -334,222 +339,174 @@ internal fun LoginScreen(vm: HolidayViewModel, nav: NavController) {
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                         .onFailure { notice("Tidak ada browser tersedia untuk login $provider.") }
                 }
-                .onFailure { err ->
-                    val label = provider.replaceFirstChar { it.uppercase() }
-                    oauthInfo = "Konfigurasi Login $label" to (err.message ?: "Gagal memulai login $label.")
-                }
+                .onFailure { error = "Belum bisa membuka halaman masuk. Coba lagi." }
             oauthBusy = null
         }
     }
 
     LightStatusIcons()
-    Column(Modifier.fillMaxSize().background(HolidayColors.Surface).imePadding().verticalScroll(rememberScrollState())) {
-        Column(
-            Modifier.fillMaxWidth().background(HolidayColors.Brand).statusBarsPadding()
-                .padding(horizontal = Space.Page).padding(top = Space.Md, bottom = Space.Xxl),
-            verticalArrangement = Arrangement.spacedBy(Space.Md)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
-                if (nav.previousBackStackEntry != null) CircleIconButton(Icons.Outlined.ChevronLeft, "Kembali", { nav.popBackStack() }, inverse = true)
-                BrandMark(inverse = true, large = true, animated = true, repeatIntervalMs = 5800L)
+    val scroll = rememberScrollState()
+    var headerHeight by remember { mutableIntStateOf(Int.MAX_VALUE) }
+    val headerVisible by remember { derivedStateOf { scroll.value < headerHeight } }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().background(HolidayColors.Surface).imePadding().verticalScroll(scroll)) {
+            Column(
+                Modifier.fillMaxWidth().onSizeChanged { headerHeight = it.height }.background(HolidayColors.Brand).statusBarsPadding()
+                    .padding(horizontal = Space.Page).padding(top = Space.Md, bottom = Space.Xxl),
+                verticalArrangement = Arrangement.spacedBy(Space.Md)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Md)) {
+                    if (nav.previousBackStackEntry != null) CircleIconButton(Icons.Outlined.ChevronLeft, "Kembali", { nav.popBackStack() }, inverse = true)
+                    BrandMark(inverse = true, large = true, animated = true, active = headerVisible, repeatIntervalMs = 5800L)
+                }
+                if (headerVisible) LoginBanner() else Spacer(Modifier.height(124.dp))
             }
-            LoginBanner()
-        }
-        Column(
-            Modifier.offset(y = (-16).dp).fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(HolidayColors.Surface).padding(horizontal = Space.Page).padding(top = Space.Xxl).navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(Space.Md)
-        ) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
-                Text(
-                    if (mode == "Daftar") "Buat akun baru" else "Selamat datang",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = HolidayColors.Ink
-                )
-                Text(
-                    if (mode == "Daftar") "Daftar untuk menyimpan pesanan, e-tiket, dan profil."
-                    else "Masuk untuk mengakses pesanan dan pemesanan tiket.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = HolidayColors.InkMuted,
-                    textAlign = TextAlign.Center
-                )
-            }
+            Column(
+                Modifier.offset(y = (-16).dp).fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(HolidayColors.Surface).padding(horizontal = Space.Page).padding(top = Space.Xxl).navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(Space.Md)
+            ) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
+                    Text(
+                        if (mode == "Daftar") "Buat akun baru" else "Selamat datang",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = HolidayColors.Ink
+                    )
+                    Text(
+                        if (mode == "Daftar") "Daftar untuk menyimpan pesanan, e-tiket, dan profil."
+                        else "Masuk untuk mengakses pesanan dan pemesanan tiket.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = HolidayColors.InkMuted,
+                        textAlign = TextAlign.Center
+                    )
+                }
 
-            PillTabs(listOf("Masuk", "Daftar"), mode, {
-                mode = it
-                error = null
-                if (it == "Daftar") useOtp = false
-            })
-
-            if (mode == "Daftar") {
-                LabeledField(
-                    "Nama lengkap", fullName, { fullName = it; error = null },
-                    placeholder = "Nama sesuai identitas"
-                )
-                LabeledField(
-                    "Nomor HP", phone, { phone = it; error = null },
-                    placeholder = "+62 812 3456 7890",
-                    keyboard = KeyboardType.Phone
-                )
-            }
-
-            LabeledField(
-                "Email", email, { email = it.trim(); error = null },
-                placeholder = "nama@email.com",
-                keyboard = KeyboardType.Email,
-                imeAction = if (useOtp) ImeAction.Done else ImeAction.Next
-            )
-
-            if (!useOtp) {
-                PasswordField(
-                    label = "Kata sandi",
-                    value = password,
-                    onValueChange = { password = it; error = null },
-                    placeholder = if (mode == "Daftar") "Minimal 6 karakter" else "Masukkan kata sandi"
-                )
-            }
-
-            if (error != null) {
-                Text(error!!, style = MaterialTheme.typography.bodySmall, color = HolidayColors.Error)
-            }
-
-            HolidayButton(
-                text = when {
-                    useOtp -> "Kirim kode OTP ke email"
-                    mode == "Daftar" -> "Daftar sekarang"
-                    else -> "Masuk"
-                },
-                busy = busy,
-                onClick = {
-                    if (!vm.validEmail(email)) {
-                        error = "Masukkan email lengkap, contoh nama@email.com."
-                        return@HolidayButton
-                    }
-                    if (mode == "Daftar") {
-                        if (fullName.trim().length < 2) { error = "Tulis nama lengkap minimal 2 huruf."; return@HolidayButton }
-                        if (!validPhone(phone)) { error = "Nomor HP harus 9–15 digit."; return@HolidayButton }
-                        if (password.length < 6) { error = "Kata sandi minimal 6 karakter."; return@HolidayButton }
-                    } else if (!useOtp && password.length < 6) {
-                        error = "Masukkan kata sandi minimal 6 karakter."
-                        return@HolidayButton
-                    }
-
-                    busy = true
+                PillTabs(listOf("Masuk", "Daftar"), mode, {
+                    mode = it
                     error = null
-                    scope.launch {
-                        when {
-                            useOtp -> vm.sendSupabaseOtp(email, OtpPurpose.Login)
-                                .onSuccess {
-                                    notice("Kode OTP dikirim ke $email")
-                                    nav.navigate(Route.Otp)
-                                }
-                                .onFailure { error = it.message }
-                            mode == "Daftar" -> vm.signUpWithPassword(email, password, fullName, phone)
-                                .onSuccess { signedInNow ->
-                                    if (signedInNow) {
-                                        notice("Akun berhasil dibuat!")
-                                        nav.afterSignIn(vm)
-                                    } else {
-                                        notice("Kode verifikasi dikirim ke $email")
+                    if (it == "Daftar") useOtp = false
+                })
+
+                if (mode == "Daftar") {
+                    LabeledField(
+                        "Nama lengkap", fullName, { fullName = it; error = null },
+                        placeholder = "Nama sesuai identitas"
+                    )
+                    LabeledField(
+                        "Nomor HP", phone, { phone = it; error = null },
+                        placeholder = "+62 812 3456 7890",
+                        keyboard = KeyboardType.Phone
+                    )
+                }
+
+                LabeledField(
+                    "Email", email, { email = it.trim(); error = null },
+                    placeholder = "nama@email.com",
+                    keyboard = KeyboardType.Email,
+                    imeAction = if (useOtp) ImeAction.Done else ImeAction.Next
+                )
+
+                if (!useOtp) {
+                    PasswordField(
+                        label = "Kata sandi",
+                        value = password,
+                        onValueChange = { password = it; error = null },
+                        placeholder = if (mode == "Daftar") "Minimal 6 karakter" else "Masukkan kata sandi"
+                    )
+                }
+
+                if (error != null) {
+                    Text(error!!, style = MaterialTheme.typography.bodySmall, color = HolidayColors.Error)
+                }
+
+                HolidayButton(
+                    text = when {
+                        useOtp -> "Kirim kode OTP ke email"
+                        mode == "Daftar" -> "Daftar sekarang"
+                        else -> "Masuk"
+                    },
+                    busy = busy,
+                    onClick = {
+                        if (!vm.validEmail(email)) {
+                            error = "Masukkan email lengkap, contoh nama@email.com."
+                            return@HolidayButton
+                        }
+                        if (mode == "Daftar") {
+                            if (fullName.trim().length < 2) { error = "Tulis nama lengkap minimal 2 huruf."; return@HolidayButton }
+                            if (!validPhone(phone)) { error = "Nomor HP harus 9–15 digit."; return@HolidayButton }
+                            if (password.length < 6) { error = "Kata sandi minimal 6 karakter."; return@HolidayButton }
+                        } else if (!useOtp && password.length < 6) {
+                            error = "Masukkan kata sandi minimal 6 karakter."
+                            return@HolidayButton
+                        }
+
+                        busy = true
+                        error = null
+                        scope.launch {
+                            when {
+                                useOtp -> vm.sendSupabaseOtp(email, OtpPurpose.Login)
+                                    .onSuccess {
+                                        notice("Kode OTP dikirim ke $email")
                                         nav.navigate(Route.Otp)
                                     }
-                                }
-                                .onFailure { error = it.message }
-                            else -> vm.signInWithPassword(email, password)
-                                .onSuccess {
-                                    notice("Berhasil masuk!")
-                                    nav.afterSignIn(vm)
-                                }
-                                .onFailure { error = it.message }
-                        }
-                        busy = false
-                    }
-                }
-            )
-
-            if (mode == "Masuk") {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    TextLink(
-                        if (useOtp) "Masuk dengan email & kata sandi" else "Atau masuk dengan kode OTP email",
-                        { useOtp = !useOtp; error = null },
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-
-            HolidayButton(
-                "Lanjutkan dengan Google",
-                { launchOAuth("google") },
-                kind = ButtonKind.Secondary,
-                busy = oauthBusy == "google",
-                leading = { Image(painterResource(R.drawable.ic_google), null, Modifier.size(20.dp)) }
-            )
-            HolidayButton(
-                "Lanjutkan dengan Apple",
-                { launchOAuth("apple") },
-                kind = ButtonKind.Secondary,
-                busy = oauthBusy == "apple",
-                leading = { Image(painterResource(R.drawable.ic_apple), null, Modifier.size(20.dp)) }
-            )
-            HolidayButton("Lihat-lihat dulu", { vm.afterLogin = null; nav.goHome(vm) }, kind = ButtonKind.Secondary)
-
-            if (mode == "Masuk") {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(Radius.Lg)
-                        .background(HolidayColors.Background)
-                        .border(1.dp, HolidayColors.OutlineSoft, Radius.Lg)
-                        .padding(Space.Md),
-                    verticalArrangement = Arrangement.spacedBy(Space.Sm)
-                ) {
-                    Text(
-                        "Akun uji coba terdaftar (sandi: password123)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = HolidayColors.InkMuted
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-                        PRE_REGISTERED_TEST_ACCOUNTS.forEach { acc ->
-                            val isAdmin = acc.role == "super_admin"
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .clip(Radius.Pill)
-                                    .background(if (isAdmin) HolidayColors.Brand.copy(alpha = 0.12f) else HolidayColors.Surface)
-                                    .border(
-                                        1.dp,
-                                        if (isAdmin) HolidayColors.Brand.copy(alpha = 0.55f) else HolidayColors.OutlineSoft,
-                                        Radius.Pill
-                                    )
-                                    .clickable(role = Role.Button) {
-                                        useOtp = false
-                                        email = acc.email
-                                        password = acc.password
-                                        error = null
-                                        notice("Terisi: ${acc.fullName} (${acc.email})")
+                                    .onFailure { error = it.message }
+                                mode == "Daftar" -> vm.signUpWithPassword(email, password, fullName, phone)
+                                    .onSuccess { signedInNow ->
+                                        if (signedInNow) {
+                                            notice("Akun berhasil dibuat!")
+                                            nav.afterSignIn(vm)
+                                        } else {
+                                            notice("Kode verifikasi dikirim ke $email")
+                                            nav.navigate(Route.Otp)
+                                        }
                                     }
-                                    .padding(vertical = 8.dp, horizontal = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    acc.shortLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isAdmin) HolidayColors.Deep else HolidayColors.Ink,
-                                    maxLines = 1
-                                )
+                                    .onFailure { error = it.message }
+                                else -> vm.signInWithPassword(email, password)
+                                    .onSuccess {
+                                        notice("Berhasil masuk!")
+                                        nav.afterSignIn(vm)
+                                    }
+                                    .onFailure { error = it.message }
                             }
+                            busy = false
                         }
                     }
-                }
-            }
+                )
 
-            Row(Modifier.fillMaxWidth().padding(bottom = Space.Xxl), horizontalArrangement = Arrangement.Center) {
-                TextLink("Syarat Layanan · Kebijakan Privasi", { legal = true }, style = MaterialTheme.typography.bodySmall)
+                if (mode == "Masuk") {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextLink(
+                            if (useOtp) "Masuk dengan email & kata sandi" else "Atau masuk dengan kode OTP email",
+                            { useOtp = !useOtp; error = null },
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+
+                if ("google" in providers) HolidayButton(
+                    "Lanjutkan dengan Google",
+                    { launchOAuth("google") },
+                    kind = ButtonKind.Secondary,
+                    busy = oauthBusy == "google" || vm.finishingOAuth,
+                    leading = { Image(painterResource(R.drawable.ic_google), null, Modifier.size(20.dp)) }
+                )
+                if ("apple" in providers) HolidayButton(
+                    "Lanjutkan dengan Apple",
+                    { launchOAuth("apple") },
+                    kind = ButtonKind.Secondary,
+                    busy = oauthBusy == "apple",
+                    leading = { Image(painterResource(R.drawable.ic_apple), null, Modifier.size(20.dp)) }
+                )
+                HolidayButton("Lihat-lihat dulu", { vm.afterLogin = null; nav.goHome(vm) }, kind = ButtonKind.Secondary)
+
+                Row(Modifier.fillMaxWidth().padding(bottom = Space.Xxl), horizontalArrangement = Arrangement.Center) {
+                    TextLink("Syarat Layanan · Kebijakan Privasi", { legal = true }, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
+        StatusBarStrip()
     }
     if (legal) InfoDialog("Syarat dan privasi", TERMS_NOTE) { legal = false }
-    oauthInfo?.let { (title, body) -> InfoDialog(title, body) { oauthInfo = null } }
 }
 
 @Composable
@@ -559,7 +516,7 @@ private fun PasswordField(
     onValueChange: (String) -> Unit,
     placeholder: String,
 ) {
-    var visible by rememberSaveable { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(false) }
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val borderColor = if (focused) HolidayColors.Brand else HolidayColors.OutlineSoft
@@ -604,16 +561,22 @@ private fun PasswordField(
 private fun LoginBanner() {
     val still = com.holiday.travel.ui.components.LocalReduceMotion.current
     val infinite = rememberInfiniteTransition(label = "loginSky")
-    val flightProgress by infinite.animateFloat(
+    val smokeFlow by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(4400, easing = LinearEasing)),
-        label = "pesawatTerbang"
+        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing)),
+        label = "asapMengalir"
+    )
+    val hover by infinite.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pesawatMelayang"
     )
     val cloudShift by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing)),
+        animationSpec = infiniteRepeatable(tween(11000, easing = LinearEasing)),
         label = "awanGeser"
     )
     val sunPulse by infinite.animateFloat(
@@ -629,7 +592,8 @@ private fun LoginBanner() {
         )
     }
 
-    BoxWithConstraints(
+    // Pesawat diam di tengah. Asap dan awan yang mengalir ke kiri memberi kesan terbang.
+    Box(
         Modifier
             .fillMaxWidth()
             .height(124.dp)
@@ -638,23 +602,12 @@ private fun LoginBanner() {
             .border(1.dp, Color.White.copy(alpha = .20f), Radius.Xl)
             .semantics { }
     ) {
-        val density = LocalDensity.current
-        val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-        val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val planeSizePx = with(density) { 28.dp.toPx() }
-
-        fun flightPoint(u: Float, w: Float, h: Float): Offset {
-            val x = u * w
-            val y = h * (0.68f - 0.44f * u - 0.13f * sin(u * PI).toFloat())
-            return Offset(x, y)
-        }
-
         Canvas(Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
             val sx = w / 350f
             val sy = h / 124f
-            val p = if (still) 0.56f else flightProgress
+            val flow = if (still) 0f else smokeFlow
             val cloudP = if (still) 0.25f else cloudShift
             val pulse = if (still) 1f else sunPulse
 
@@ -672,9 +625,10 @@ private fun LoginBanner() {
             )
 
             // Awan tipis bergerak pelan (parallax langit)
-            fun drawCloud(baseX: Float, cy: Float, scale: Float, alpha: Float) {
+            // `laps` bilangan bulat supaya putaran animasi menyambung tanpa lompatan.
+            fun drawCloud(baseX: Float, cy: Float, scale: Float, alpha: Float, laps: Int) {
                 val span = w + 110.dp.toPx()
-                val rawX = baseX - cloudP * span
+                val rawX = baseX - cloudP * laps * span
                 val cx = ((rawX % span) + span) % span - 55.dp.toPx()
                 val r = 10.dp.toPx() * scale
                 val c = Color.White.copy(alpha = alpha)
@@ -682,9 +636,9 @@ private fun LoginBanner() {
                 drawCircle(c, radius = r * 1.25f, center = Offset(cx + r * 0.95f, cy - r * 0.25f))
                 drawCircle(c, radius = r * 0.92f, center = Offset(cx + r * 2.0f, cy + r * 0.05f))
             }
-            drawCloud(w * 0.22f, h * 0.25f, 0.95f, 0.18f)
-            drawCloud(w * 0.68f, h * 0.34f, 0.78f, 0.14f)
-            drawCloud(w * 0.98f, h * 0.20f, 0.65f, 0.12f)
+            drawCloud(w * 0.22f, h * 0.25f, 0.95f, 0.20f, laps = 2)
+            drawCloud(w * 0.68f, h * 0.34f, 0.78f, 0.15f, laps = 1)
+            drawCloud(w * 0.98f, h * 0.20f, 0.65f, 0.12f, laps = 1)
 
             // Ombak laut lembut di bagian bawah
             val waveShift = sin(cloudP * 2f * PI).toFloat() * 10f
@@ -699,89 +653,39 @@ private fun LoginBanner() {
             drawPath(wave(90f, 110f, 72f, 235f, 82f, 98f), HolidayColors.Sky.copy(alpha = .48f))
             drawPath(wave(104f, 125f, 92f, 240f, 100f, 110f), HolidayColors.WaveLight.copy(alpha = .70f))
 
-            // Jejak asap / contrail melengkung & kepulan awan putih di belakang pesawat
-            val headU = -0.12f + p * 1.26f
-            val trailSpan = 0.48f
-            val segments = 18
-            for (s in 0 until segments) {
-                val f0 = s / segments.toFloat()
-                val f1 = (s + 1) / segments.toFloat()
-                val u0 = headU - f0 * trailSpan
-                val u1 = headU - f1 * trailSpan
-                if (u0 < -0.18f || u1 > 1.18f) continue
-                val pt0 = flightPoint(u0, w, h)
-                val pt1 = flightPoint(u1, w, h)
-                val segAlpha = ((1f - f1) * (1f - f1) * 0.68f).coerceIn(0f, 1f)
-                drawLine(
-                    color = Color.White.copy(alpha = segAlpha),
-                    start = pt0,
-                    end = pt1,
-                    strokeWidth = (4.2f - f1 * 2.6f).coerceAtLeast(1.2f).dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-
-            // 14 kepulan asap mengembang lembut mengikuti jalur terbang pesawat
-            val puffCount = 14
-            for (k in 1..puffCount) {
-                val age = k / puffCount.toFloat()
-                val puffU = headU - k * 0.032f
-                if (puffU < -0.16f || puffU > 1.16f) continue
-                val basePt = flightPoint(puffU, w, h)
-                val driftY = age * 7.5.dp.toPx() + sin(k * 1.85f + p * 2f * PI).toFloat() * age * 3.5.dp.toPx()
-                val driftX = -age * 3.dp.toPx()
-                val center = Offset(basePt.x + driftX, basePt.y + driftY)
-                val outerR = (3.0f + age * 8.2f).dp.toPx()
-                val innerR = (2.0f + age * 4.8f).dp.toPx()
-                val fade = (1f - age).let { it * it }
-                drawCircle(
-                    color = Color.White.copy(alpha = fade * 0.36f),
-                    radius = outerR,
-                    center = center
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = fade * 0.72f),
-                    radius = innerR,
-                    center = Offset(center.x, center.y - 1.dp.toPx())
-                )
-            }
-
-            // Pendaran tipis di belakang mesin jet
-            if (headU in -0.05f..1.08f) {
-                val tailPt = flightPoint(headU - 0.025f, w, h)
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.55f),
-                    radius = 5.5.dp.toPx(),
-                    center = tailPt
-                )
+            // Asap keluar dari ekor, lalu mengalir ke kiri sambil mengembang dan memudar.
+            val tail = Offset(w / 2f - 11.dp.toPx(), h * PLANE_Y + 2.dp.toPx() + hover * (if (still) 0f else 1.5f.dp.toPx()))
+            val trail = tail.x + 12.dp.toPx()
+            val puffCount = 34
+            for (k in 0 until puffCount) {
+                val age = (k / puffCount.toFloat() + flow) % 1f
+                val drop = 20.dp.toPx() * (1f - (1f - age) * (1f - age))
+                val sway = sin(k * 1.85f + age * 5f) * age * 5.dp.toPx()
+                val center = Offset(tail.x - age * trail, tail.y + drop + sway)
+                val fade = (1f - age) * (1f - age) * (age / 0.04f).coerceAtMost(1f)
+                drawCircle(Color.White.copy(alpha = fade * 0.20f), (4f + age * 9f).dp.toPx(), center)
+                drawCircle(Color.White.copy(alpha = fade * 0.38f), (2.8f + age * 5f).dp.toPx(), center)
             }
         }
 
-        // Ikon pesawat bergerak halus di GPU mengikuti kurva & sudut hidung otomatis
         Icon(
             Icons.Filled.Flight,
             contentDescription = null,
             tint = Color.White,
             modifier = Modifier
-                .size(28.dp)
+                .align(Alignment.TopCenter)
+                .size(30.dp)
                 .graphicsLayer {
-                    val p = if (still) 0.56f else flightProgress
-                    val u = -0.12f + p * 1.26f
-                    val pt = flightPoint(u, widthPx, heightPx)
-                    val dyDu = heightPx * (-0.44f - 0.13f * PI.toFloat() * cos(u * PI).toFloat())
-                    val headingDeg = (atan2(dyDu.toDouble(), widthPx.toDouble()) * 180.0 / PI).toFloat()
-                    translationX = pt.x - planeSizePx / 2f
-                    translationY = pt.y - planeSizePx / 2f
-                    rotationZ = headingDeg + 90f
-                    alpha = when {
-                        u < -0.06f -> ((u + 0.12f) / 0.06f).coerceIn(0f, 1f)
-                        u > 1.04f -> ((1.14f - u) / 0.10f).coerceIn(0f, 1f)
-                        else -> 1f
-                    }
+                    val lift = if (still) 0f else hover * 1.5f.dp.toPx()
+                    translationY = 124.dp.toPx() * PLANE_Y - size.height / 2f + lift
+                    rotationZ = 80f
                 }
         )
     }
 }
+
+/** Tinggi pesawat pada banner masuk, sebagai bagian dari tinggi banner. */
+private const val PLANE_Y = 0.42f
 
 // ---------- HL-04 Kode OTP (Verifikasi Email Supabase Auth Asli) ----------
 
@@ -790,7 +694,7 @@ internal fun OtpScreen(vm: HolidayViewModel, nav: NavController) {
     val notice = rememberNotice()
     val scope = rememberCoroutineScope()
     val current = vm.pendingOtp
-    var code by rememberSaveable { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var resending by remember { mutableStateOf(false) }
@@ -835,7 +739,7 @@ internal fun OtpScreen(vm: HolidayViewModel, nav: NavController) {
         }
         Text("Verifikasi email", style = MaterialTheme.typography.headlineLarge, color = HolidayColors.Ink)
         Text(
-            "Masukkan 6 digit kode verifikasi yang dikirim Supabase Auth ke ${current.email}. Periksa juga folder Spam bila belum masuk.",
+            "Masukkan 6 digit kode verifikasi yang dikirim ke ${current.email}. Periksa juga folder Spam bila belum masuk.",
             style = MaterialTheme.typography.bodyMedium,
             color = HolidayColors.InkMuted
         )

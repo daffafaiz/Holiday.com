@@ -113,6 +113,11 @@ class AccountStore(private val context: Context) {
             profileLoaded = true
             return found
         }
+    /** Profil yang pernah masuk di HP ini, termasuk setelah keluar. */
+    fun saved(id: String): AccountProfile? =
+        handle.readableDatabase.rawQuery("SELECT id,name,email,phone,avatar,role FROM users WHERE id=?", arrayOf(id)).use {
+            if (it.moveToFirst()) AccountProfile(it.getString(0), it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5)) else null
+        }
     val userId: String? get() = current?.id
     val name: String get() = current?.name.orEmpty()
     val email: String get() = current?.email.orEmpty()

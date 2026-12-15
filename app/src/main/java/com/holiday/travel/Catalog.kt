@@ -12,6 +12,93 @@ internal val indo = Locale.forLanguageTag("id-ID")
 internal fun money(n: Long) = "Rp" + NumberFormat.getIntegerInstance(indo).format(n)
 internal fun shortDate(day: LocalDate) = day.format(DateTimeFormatter.ofPattern("d MMM", indo))
 internal fun JSONArray.objects() = List(length()) { getJSONObject(it) }
+internal data class HotelPhoto(val image: Int, val title: String)
+
+private val hotelPhotos = mapOf(
+    "h1" to listOf(
+        HotelPhoto(R.drawable.stay_2506988, "Resor tepi laut"),
+        HotelPhoto(R.drawable.stay_262048, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_1358912, "Kamar mandi"),
+        HotelPhoto(R.drawable.stay_1080721, "Dapur"),
+        HotelPhoto(R.drawable.stay_261181, "Kolam renang"),
+    ),
+    "h2" to listOf(
+        HotelPhoto(R.drawable.stay_2102587, "Pondok"),
+        HotelPhoto(R.drawable.stay_271643, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_1910472, "Kamar mandi"),
+        HotelPhoto(R.drawable.stay_1599791, "Dapur"),
+    ),
+    "h3" to listOf(
+        HotelPhoto(R.drawable.stay_258154, "Hotel saat senja"),
+        HotelPhoto(R.drawable.stay_237371, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_6585601, "Kamar mandi"),
+        HotelPhoto(R.drawable.stay_2635038, "Dapur"),
+        HotelPhoto(R.drawable.stay_2034335, "Kolam renang"),
+    ),
+    "h4" to listOf(
+        HotelPhoto(R.drawable.stay_271618, "Kamar standar"),
+        HotelPhoto(R.drawable.stay_210604, "Pilihan kamar"),
+        HotelPhoto(R.drawable.stay_1457847, "Kamar mandi"),
+    ),
+    "h5" to listOf(
+        HotelPhoto(R.drawable.stay_2480608, "Vila"),
+        HotelPhoto(R.drawable.stay_2082087, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_6585758, "Kamar mandi"),
+        HotelPhoto(R.drawable.stay_2062426, "Dapur"),
+        HotelPhoto(R.drawable.stay_189296, "Kolam renang"),
+    ),
+    "h6" to listOf(
+        HotelPhoto(R.drawable.stay_261101, "Taman tropis"),
+        HotelPhoto(R.drawable.stay_279746, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_2079698, "Kamar mandi"),
+        HotelPhoto(R.drawable.stay_3214064, "Dapur"),
+        HotelPhoto(R.drawable.stay_261105, "Kolam renang"),
+    ),
+    "h7" to listOf(
+        HotelPhoto(R.drawable.stay_2869215, "Lobi"),
+        HotelPhoto(R.drawable.stay_164595, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_6585755, "Kamar mandi"),
+        HotelPhoto(R.drawable.stay_262047, "Ruang makan"),
+        HotelPhoto(R.drawable.stay_261102, "Kolam renang"),
+    ),
+    "h8" to listOf(
+        HotelPhoto(R.drawable.stay_2029694, "Kamar standar"),
+        HotelPhoto(R.drawable.stay_271624, "Pilihan kamar"),
+        HotelPhoto(R.drawable.stay_1571462, "Kamar mandi"),
+    ),
+    "h9" to listOf(
+        HotelPhoto(R.drawable.stay_2351649, "Pondok"),
+        HotelPhoto(R.drawable.stay_1838554, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_6585757, "Kamar mandi"),
+        HotelPhoto(R.drawable.stay_534151, "Dapur"),
+    ),
+    "h10" to listOf(
+        HotelPhoto(R.drawable.stay_271816, "Resepsionis"),
+        HotelPhoto(R.drawable.stay_6587907, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_1454805, "Kamar mandi"),
+        HotelPhoto(R.drawable.stay_6587908, "Dapur"),
+    ),
+    "h11" to listOf(
+        HotelPhoto(R.drawable.stay_260931, "Lobi"),
+        HotelPhoto(R.drawable.stay_1457842, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_6585604, "Kamar mandi"),
+        HotelPhoto(R.drawable.stay_1643384, "Dapur"),
+        HotelPhoto(R.drawable.stay_2506990, "Kolam renang"),
+    ),
+    "h12" to listOf(
+        HotelPhoto(R.drawable.stay_1029599, "Penginapan"),
+        HotelPhoto(R.drawable.stay_1743229, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_1571461, "Kamar mandi"),
+        HotelPhoto(R.drawable.stay_2724749, "Dapur"),
+    ),
+    "h13" to listOf(
+        HotelPhoto(R.drawable.stay_260922, "Restoran"),
+        HotelPhoto(R.drawable.stay_6782567, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_1454804, "Kamar mandi"),
+        HotelPhoto(R.drawable.stay_280232, "Dapur"),
+    ),
+)
+
 
 internal class Catalog(context: Context) {
     private val raw = JSONObject(context.assets.open("catalog.json").bufferedReader().use { it.readText() })
@@ -30,31 +117,32 @@ internal class Catalog(context: Context) {
         "pesawat" to raw.getJSONObject("tickets").getJSONArray("pesawat").objects(),
         "kereta" to raw.getJSONObject("tickets").getJSONArray("kereta").objects(),
     )
-    val allDrawableIds = listOf(
-        R.drawable.sawah, R.drawable.pantai, R.drawable.pesawat_hero, R.drawable.candi,
-        R.drawable.gunung, R.drawable.kota, R.drawable.kolam, R.drawable.vila,
-        R.drawable.hotel_kota, R.drawable.kamar, R.drawable.resto, R.drawable.surabaya, R.drawable.malang,
-        R.drawable.logo_garuda, R.drawable.logo_batik, R.drawable.logo_lion, R.drawable.logo_citilink,
-        R.drawable.logo_sriwijaya, R.drawable.logo_singapore, R.drawable.logo_airasia, R.drawable.logo_superair,
-        R.drawable.logo_kai
-    )
+    fun cover(hotel: JSONObject): Int =
+        hotelPhotos[hotel.getString("id")]?.first()?.image ?: picture(hotel.getString("s"))
+
+    fun gallery(hotel: JSONObject): List<HotelPhoto> =
+        hotelPhotos[hotel.getString("id")] ?: listOf(HotelPhoto(cover(hotel), "Penginapan"))
+
+    val homePhotos = listOf(R.drawable.city_ubud, R.drawable.city_labuan_bajo) + popularHotels.take(2).map(::cover)
+
     fun tickets(kind: String) = ticketsByKind[kind.lowercase()].orEmpty()
     fun city(id: String) = cityById[id] ?: cities.first()
     fun hotelById(id: String) = hotelById[id]
     fun hotelCount(cityId: String) = hotelCountMap[cityId] ?: 0
     fun picture(scene: String) = when (scene) {
-        "laut" -> R.drawable.pantai
+        "laut" -> R.drawable.city_labuan_bajo
         "kolam" -> R.drawable.kolam
-        "sawah" -> R.drawable.sawah
-        "candi" -> R.drawable.candi
-        "kota" -> R.drawable.kota
-        "surabaya" -> R.drawable.surabaya
-        "malang" -> R.drawable.malang
+        "sawah" -> R.drawable.city_ubud
+        "candi" -> R.drawable.city_yogyakarta
+        "kota" -> R.drawable.city_jakarta
+        "surabaya" -> R.drawable.city_surabaya
+        "malang" -> R.drawable.city_malang
         "kamar" -> R.drawable.kamar
         "resto" -> R.drawable.resto
         "vila" -> R.drawable.vila
         "hotel_kota" -> R.drawable.hotel_kota
-        "pesawat_hero" -> R.drawable.pesawat_hero
+        "pesawat_hero" -> R.drawable.trip_flight
+        "kereta_hero" -> R.drawable.trip_train
         "logo_garuda" -> R.drawable.logo_garuda
         "logo_batik" -> R.drawable.logo_batik
         "logo_lion" -> R.drawable.logo_lion
@@ -64,7 +152,7 @@ internal class Catalog(context: Context) {
         "logo_airasia" -> R.drawable.logo_airasia
         "logo_superair" -> R.drawable.logo_superair
         "logo_kai" -> R.drawable.logo_kai
-        else -> R.drawable.gunung
+        else -> R.drawable.city_bandung
     }
 }
 

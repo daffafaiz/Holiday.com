@@ -27,7 +27,10 @@ class MainActivity : ComponentActivity() {
             HolidayTheme {
                 HolidayApp(
                     authCallback = authCallbackUri.value,
-                    onAuthCallbackConsumed = { authCallbackUri.value = null }
+                    onAuthCallbackConsumed = {
+                        intent.data = null
+                        authCallbackUri.value = null
+                    }
                 )
             }
         }

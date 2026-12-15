@@ -75,12 +75,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.holiday.travel.ui.theme.HolidayColors
 import com.holiday.travel.ui.theme.Space
-import dev.chrisbanes.haze.ExperimentalHazeApi
-import dev.chrisbanes.haze.HazeInputScale
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -320,17 +314,6 @@ fun BouncingDots(color: Color, modifier: Modifier = Modifier, dot: Dp = 8.dp, la
 private val GlassOuterShape = RoundedCornerShape(36.dp)
 private val GlassLensShape = RoundedCornerShape(30.dp)
 
-private val LiquidGlassBackdrop = HazeStyle(
-    backgroundColor = Color(0xFFF8FAFC),
-    tints = listOf(
-        HazeTint(Color.White.copy(alpha = 0.34f)),
-        HazeTint(Color(0xFFE0F2FE).copy(alpha = 0.16f))
-    ),
-    blurRadius = 18.dp,
-    noiseFactor = 0f,
-    fallbackTint = HazeTint(Color(0xFFF5FAFF).copy(alpha = 0.88f))
-)
-
 private val LiquidShellRefraction = Brush.verticalGradient(
     0.00f to Color.White.copy(alpha = 0.56f),
     0.22f to Color.White.copy(alpha = 0.14f),
@@ -379,15 +362,8 @@ private val DropletInnerGlint = Brush.verticalGradient(
 private val GlideSpring = spring<Float>(dampingRatio = 0.68f, stiffness = 450f)
 private val SwellSpring = spring<Float>(dampingRatio = 0.58f, stiffness = 560f)
 
-/**
- * Menu bawah melayang bergaya **iOS Liquid Glass** ultra-halus (0 recomposition sepanjang animasi!):
- * - Blur latar Haze 0.45x inputScale (5x lebih ringan di GPU, hasil blur lebih lembut seperti CABackdropLayer iOS)
- * - Lensa gelembung kaca digerakkan `Animatable` yang hanya dibaca di fase GPU `graphicsLayer` (0 recomposition & 0 relayout!)
- * - Mendukung tap instan maupun geser jari (*scrubbing*) 120Hz melintasi semua tab
- */
-@OptIn(ExperimentalHazeApi::class)
 @Composable
-fun GlassNav(current: Tab?, haze: HazeState, modifier: Modifier = Modifier, onSelect: (Tab) -> Unit) {
+fun GlassNav(current: Tab?, modifier: Modifier = Modifier, onSelect: (Tab) -> Unit) {
     val still = LocalReduceMotion.current
     val tabs = Tab.entries
     val activeIndex = tabs.indexOf(current).coerceAtLeast(0)
@@ -410,9 +386,7 @@ fun GlassNav(current: Tab?, haze: HazeState, modifier: Modifier = Modifier, onSe
             )
             .border(0.5.dp, Color(0xFF0F172A).copy(alpha = 0.08f), GlassOuterShape)
             .clip(GlassOuterShape)
-            .hazeEffect(state = haze, style = LiquidGlassBackdrop) {
-                inputScale = HazeInputScale.Fixed(0.45f)
-            }
+            .background(Color(0xF2F5FAFF))
             .background(LiquidShellRefraction)
             .drawBehind {
                 drawRoundRect(

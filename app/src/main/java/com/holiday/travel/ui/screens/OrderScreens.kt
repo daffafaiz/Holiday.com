@@ -104,7 +104,7 @@ internal fun clock(ms: Long, zone: String = ZoneId.systemDefault().id): String =
 @Composable
 internal fun SignInPrompt(title: String, body: String, vm: HolidayViewModel, nav: NavController, returnTo: String) {
     Page(title = title) {
-        EmptyState("Masuk dulu", body, "Masuk atau daftar", { nav.needLogin(vm, returnTo) }, R.drawable.pantai)
+        EmptyState("Masuk dulu", body, "Masuk atau daftar", { nav.needLogin(vm, returnTo) }, R.drawable.trip_documents)
     }
 }
 
@@ -141,7 +141,7 @@ internal fun OrdersScreen(vm: HolidayViewModel, nav: NavController) {
                 if (shown.isEmpty()) {
                     item(key = "empty-$tab") {
                         if (tab == "Aktif") EmptyState("Belum ada pesanan", "Pesanan berikutnya akan muncul di sini, lengkap dengan voucher yang bisa dibuka tanpa internet.",
-                            "Jelajahi hotel", { nav.openTab(vm, Tab.Explore) }, R.drawable.pantai)
+                            "Jelajahi hotel", { nav.openTab(vm, Tab.Explore) }, R.drawable.trip_departure)
                         else Text(if (tab == "Selesai") "Belum ada perjalanan yang selesai." else "Tidak ada pesanan yang dibatalkan.",
                             style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
                     }
@@ -333,7 +333,7 @@ internal fun ReviewScreen(vm: HolidayViewModel, nav: NavController, id: String) 
     }) {
         HolidayCard(padding = Space.Md) {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.Md), verticalAlignment = Alignment.CenterVertically) {
-                vm.hotelFor(o)?.let { Photo(vm.catalog.picture(it.getString("s")), null, Modifier.size(64.dp).clip(Radius.Lg)) }
+                vm.hotelFor(o)?.let { Photo(vm.catalog.cover(it), null, Modifier.size(64.dp).clip(Radius.Lg)) }
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(o.title, style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink, modifier = Modifier.weight(1f))

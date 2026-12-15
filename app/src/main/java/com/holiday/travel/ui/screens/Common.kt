@@ -1,5 +1,12 @@
 package com.holiday.travel.ui.screens
 
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import android.app.Activity
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +87,13 @@ internal fun NavController.goOrdersReset(vm: HolidayViewModel) {
     }
 }
 
+internal fun NavController.resetToLogin() {
+    navigate(Route.Login) {
+        popUpTo(graph.id) { inclusive = true }
+        launchSingleTop = true
+    }
+}
+
 /** Minta masuk dulu, lalu buka `then` setelah berhasil. */
 internal fun NavController.needLogin(vm: HolidayViewModel, then: String) {
     vm.afterLogin = then
@@ -88,7 +102,7 @@ internal fun NavController.needLogin(vm: HolidayViewModel, then: String) {
 
 /** Setelah masuk: kembali ke tujuan yang tertunda (tab atau rute), atau ke Beranda. */
 internal fun NavController.afterSignIn(vm: HolidayViewModel) {
-    val target = vm.afterLogin
+    val target = vm.afterLogin?.takeUnless { it == Route.Logout || it == Route.Login }
     vm.afterLogin = null
     if (target == null) {
         goHome(vm)
@@ -131,6 +145,12 @@ internal fun StatusIcons(dark: Boolean) {
     }
 }
 
+/** Latar tetap di belakang jam dan ikon, untuk layar yang isinya bergulir sampai tepi atas. */
+@Composable
+internal fun StatusBarStrip() {
+    Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(HolidayColors.Brand))
+}
+
 @Composable
 internal fun InfoDialog(title: String, body: String, onDismiss: () -> Unit) {
     AlertDialog(
@@ -154,5 +174,11 @@ internal fun ConfirmDialog(title: String, body: String, confirm: String, onConfi
     )
 }
 
+/** Lisensi CC mewajibkan nama pembuat dan lisensi tampil. Foto dipotong dan dikecilkan. */
+private const val PHOTO_CREDITS = "Foto kota (dipotong): Pulau Padar oleh Yus Juliadi, CC BY-SA 4.0. Pura Taman Saraswati oleh Jorge Láscar, " +
+    "CC BY 2.0. Prambanan oleh Jakub Hałun, CC BY-SA 4.0. Kampung Warna-Warni oleh Christophe95, CC BY-SA 4.0. " +
+    "Tugu Pahlawan oleh P. Hughes, CC BY 4.0. Gedung Sate oleh leemey, CC BY 2.0. Monas oleh Bonar Gultom, CC BY 2.0."
+
 internal const val TERMS_NOTE = "Holiday.com versi ini adalah aplikasi tugas kuliah. Pemesanan, pembayaran, dan refund " +
-    "hanya simulasi. Data akun, pesanan, dan penumpang tersimpan di HP ini dan tidak dikirim ke server."
+    "hanya simulasi. Nama, email, dan nomor HP akun tersimpan di Supabase. Pesanan, penumpang, ulasan, dan foto " +
+    "yang kamu unggah hanya tersimpan di HP ini.\n\n" + PHOTO_CREDITS

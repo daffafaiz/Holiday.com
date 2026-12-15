@@ -18,8 +18,11 @@ import java.io.File
 internal object PhotoCache {
     private val maxKb = (Runtime.getRuntime().maxMemory() / 1024L / 8L).toInt().coerceIn(10 * 1024, 20 * 1024)
 
-    private val cache = object : LruCache<Int, ImageBitmap>(maxKb) {
-        override fun sizeOf(key: Int, value: ImageBitmap): Int =
+    private data class PhotoKey(@DrawableRes val id: Int, val thumbnail: Boolean)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val decoder = Dispatchers.IO.limitedParallelism(2)
+    private val cache = object : LruCache<PhotoKey, ImageBitmap>(maxKb) {
+        override fun sizeOf(key: PhotoKey, value: ImageBitmap): Int =
             ((value.width * value.height * 2) / 1024).coerceAtLeast(1)
     }
 
@@ -28,23 +31,19 @@ internal object PhotoCache {
             ((value.width * value.height * 4) / 1024).coerceAtLeast(1)
     }
 
-    fun peek(@DrawableRes resId: Int): ImageBitmap? = cache.get(resId)
+    fun peek(@DrawableRes resId: Int, thumbnail: Boolean = false): ImageBitmap? =
+        cache.get(PhotoKey(resId, thumbnail))
 
-    suspend fun load(context: Context, @DrawableRes resId: Int): ImageBitmap? {
-        cache.get(resId)?.let { return it }
-        return withContext(Dispatchers.IO) {
-            cache.get(resId)?.let { return@withContext it }
-            decode(context, resId)?.also { cache.put(resId, it) }
+    suspend fun load(context: Context, @DrawableRes resId: Int, thumbnail: Boolean = false): ImageBitmap? {
+        val key = PhotoKey(resId, thumbnail)
+        cache.get(key)?.let { return it }
+        return withContext(decoder) {
+            cache.get(key) ?: decode(context, key)?.also { cache.put(key, it) }
         }
     }
 
-    suspend fun preload(context: Context, resIds: List<Int>) = withContext(Dispatchers.IO) {
-        val appCtx = context.applicationContext
-        resIds.forEach { id ->
-            if (cache.get(id) == null) {
-                decode(appCtx, id)?.let { cache.put(id, it) }
-            }
-        }
+    suspend fun preload(context: Context, resIds: List<Int>) {
+        resIds.forEach { load(context, it) }
     }
 
     fun peekFile(path: String): ImageBitmap? = if (path.isBlank()) null else fileCache.get(path)
@@ -77,11 +76,12 @@ internal object PhotoCache {
         if (path.isNotBlank()) fileCache.remove(path)
     }
 
-    private fun decode(context: Context, @DrawableRes resId: Int): ImageBitmap? = runCatching {
+    private fun decode(context: Context, key: PhotoKey): ImageBitmap? = runCatching {
         val opts = BitmapFactory.Options().apply {
             inPreferredConfig = Bitmap.Config.RGB_565
             inScaled = false
+            inSampleSize = if (key.thumbnail) 2 else 1
         }
-        BitmapFactory.decodeResource(context.resources, resId, opts)?.asImageBitmap()
+        BitmapFactory.decodeResource(context.resources, key.id, opts)?.apply { prepareToDraw() }?.asImageBitmap()
     }.getOrNull()
 }

@@ -126,7 +126,7 @@ internal fun SavedScreen(vm: HolidayViewModel, nav: NavController) {
             items(list, key = { it.code }) { h ->
                 Column(verticalArrangement = Arrangement.spacedBy(Space.Sm)) {
                     Box(Modifier.fillMaxWidth().height(144.dp).clip(Radius.Xl)) {
-                        Photo(vm.catalog.picture(h.getString("s")), h.displayName, Modifier.fillMaxWidth().height(144.dp))
+                        Photo(vm.catalog.cover(h), h.displayName, Modifier.fillMaxWidth().height(144.dp))
                         Box(Modifier.align(Alignment.TopEnd).padding(Space.Md).size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .95f))
                             .clickable(role = Role.Button) { vm.toggleSaved(h.code); notice("Dihapus dari Tersimpan") }
                             .semantics { contentDescription = "Hapus ${h.displayName} dari tersimpan" }, contentAlignment = Alignment.Center) {
@@ -173,7 +173,7 @@ internal fun AccountScreen(vm: HolidayViewModel, nav: NavController) {
             if (p.isAdmin) {
                 InfoCard(
                     "Panel Super Admin",
-                    "Akses administrator aktif · ${vm.catalog.hotels.size} hotel, ${vm.catalog.tickets("Pesawat").size} penerbangan, ${vm.catalog.tickets("Kereta").size} kereta terdaftar di katalog · 3 akun uji coba siap pakai."
+                    "Akses administrator aktif · ${vm.catalog.hotels.size} hotel, ${vm.catalog.tickets("Pesawat").size} penerbangan, ${vm.catalog.tickets("Kereta").size} kereta terdaftar di katalog."
                 )
             }
             MenuCard("Penumpang tersimpan", "Kelola data penumpang") { nav.navigate(Route.Travelers) }
@@ -501,20 +501,34 @@ private fun Toggle(title: String, hint: String, on: Boolean, onChange: (Boolean)
 
 @Composable
 internal fun SecurityScreen(vm: HolidayViewModel, nav: NavController) {
+    val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     Page(title = "Keamanan dan perangkat", onBack = { nav.popBackStack() }) {
         InfoCard("Perangkat ini", "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL} · Aktif sekarang")
         Text("Versi ini menyimpan sesi hanya di HP ini, jadi tidak ada perangkat lain yang terdaftar.",
             style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
         HolidayButton("Keluar dari semua perangkat", { confirm = "logout" }, kind = ButtonKind.DangerOutline)
-        HolidayButton("Hapus akun", { confirm = "delete" }, kind = ButtonKind.DangerOutline)
+        HolidayButton("Hapus akun", { error = null; confirm = "delete" }, kind = ButtonKind.DangerOutline, busy = deleting)
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = HolidayColors.Error) }
     }
     when (confirm) {
         "logout" -> ConfirmDialog("Keluar dari semua perangkat?", "Sesi di HP ini diakhiri. Masuk lagi dengan kode email.", "Keluar",
-            { confirm = null; vm.logout(); nav.goHome(vm) }) { confirm = null }
-        "delete" -> ConfirmDialog("Hapus akun?", "Profil, penumpang tersimpan, dan ulasan dihapus permanen. Pesanan yang menunggu bayar " +
+            { confirm = null; vm.logout(allDevices = true); nav.resetToLogin() }) { confirm = null }
+        "delete" -> ConfirmDialog("Hapus akun?", "Akun login, profil, penumpang tersimpan, dan ulasan dihapus permanen. Pesanan yang menunggu bayar " +
             "dibatalkan. Riwayat transaksi disimpan tanpa nama. Tindakan ini tidak bisa dibatalkan.", "Hapus akun",
-            { confirm = null; vm.deleteAccount(); nav.goHome(vm) }) { confirm = null }
+            {
+                confirm = null
+                if (!deleting) {
+                    deleting = true
+                    scope.launch {
+                        vm.deleteAccount { nav.resetToLogin() }
+                            .onFailure { error = "Akun belum terhapus. Periksa koneksi internet lalu coba lagi." }
+                        deleting = false
+                    }
+                }
+            }) { confirm = null }
     }
 }
 
@@ -576,7 +590,7 @@ internal fun LogoutScreen(vm: HolidayViewModel, nav: NavController) {
         vm.ordersCache.firstOrNull { it.status == "CONFIRMED" && it.start <= LocalDate.now().plusDays(1) }
     }
     Page(title = "Keluar dari akun?", onBack = { nav.popBackStack() }, footer = {
-        HolidayButton("Ya, keluar", { vm.logout(); nav.goHome(vm) }, kind = ButtonKind.Danger)
+        HolidayButton("Ya, keluar", { vm.logout(); nav.resetToLogin() }, kind = ButtonKind.Danger)
     }) {
         if (soon != null) InfoCard("Perjalanan dalam 24 jam", "${soon.title}. Simpan voucher sebagai PDF sebelum keluar.",
             onClick = { nav.navigate(Route.voucher(soon.id)) })
