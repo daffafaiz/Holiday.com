@@ -12,7 +12,7 @@ Masukkan email dan kata sandi secara manual pada tab **Masuk**.
 | Hakeem | `hakeem@holiday.com` | `password123` |
 | Nisrinna | `nisrinna@holiday.com` | `password123` |
 
-Build **debug** mencoba Supabase terlebih dahulu. Jika gagal, tiga akun ini bisa masuk secara lokal untuk menguji navigasi. Sesi lokal tidak mendapat token Supabase dan tidak menyinkronkan data ke server. Build **release** membutuhkan autentikasi Supabase. Jangan gunakan akun atau sandi contoh di produksi. Skrip `20261214000002_seed_test_accounts.sql` hanya untuk proyek uji terpisah.
+Build **debug** mencoba Supabase terlebih dahulu. Jika gagal, tiga akun ini bisa masuk secara lokal untuk menguji navigasi. Sesi lokal tidak mendapat token Supabase dan tidak menyinkronkan data ke server. Build **release** membutuhkan autentikasi Supabase. Jangan gunakan akun atau sandi contoh di produksi.
 
 Untuk menguji pergantian akun, masuk sebagai Super Admin, pilih **Akun → Keluar → Ya, keluar**, lalu masuk sebagai Hakeem. Ulangi untuk Nisrinna dan Super Admin. Setiap login harus membuka Beranda dengan nama baru. Tombol kembali tidak boleh membuka konfirmasi keluar milik akun sebelumnya.
 

@@ -5,3 +5,28 @@
 local.properties
 **/build/
 captures/
+
+# Rahasia: jangan pernah masuk Git
+.env
+.env.*
+*.env
+!.env.example
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pem
+client_secret*.json
+google-services.json
+
+# Hasil build
+*.apk
+*.aab
+
+# Hanya disimpan di PC
+/supabase/migrations/*_seed_test_accounts.sql
+/docs/arsip/
+/prototipe/
+/assets/galeri/
+/db/
+/PRD_ERD_Holiday.com.pdf
