@@ -25,7 +25,7 @@ Dokumen ini menjelaskan aplikasi yang sudah jadi. Rancangan untuk rilis komersia
 | Pembayaran | Simulasi: QRIS, tunai di hotel, kartu debit, e-wallet, dan transfer bank (virtual account) |
 | Biaya layanan | Hanya paket gratis. Penagihan Google Cloud tidak diaktifkan |
 
-**Desain UI:** wireframe dibuat di Figma, diregenerasi lewat Stitch, lalu dibangun sebagai Jetpack Compose. Palet awal biru laut diganti biru langit pada 14 Desember 2026. Tangkapan layar aplikasi terbaru ada di bagian 18.
+**Desain UI:** wireframe dibuat di Figma (bagian 18.2), diolah menjadi desain UI lewat Stitch, lalu dibangun sebagai Jetpack Compose. Palet awal biru laut diganti biru langit pada 14 Desember 2026. Tangkapan layar aplikasi terbaru ada di bagian 18.
 
 ### 1.1 Tujuan
 
@@ -186,7 +186,7 @@ Standar minimal mata kuliah: minimal 3 layar, minimal 1 sumber data (lokal atau 
 | Data di HP | Pesanan, stok, pembayaran, refund, ulasan, penumpang, tiket bantuan, promo | Pesanan tidak tersinkron antar-HP |
 | Server | Supabase Auth, `profiles`, trigger profil, `delete_own_account`, Row Level Security | Katalog dan pesanan di server |
 | Perangkat | Notifikasi lokal, kamera, galeri, lokasi | Pengingat batas bayar saat aplikasi tertutup |
-| Pengujian | 13 tes instrumentasi lulus | Kelancaran gulir belum diukur di HP fisik |
+| Pengujian | 13 tes instrumentasi lulus. Gulir dan hapus akun dicoba di HP fisik | Uji ganti akun Google di HP fisik |
 
 ---
 
@@ -412,7 +412,7 @@ Tamu melihat kartu ajakan masuk dan Pusat bantuan. Akun berperan admin melihat k
 
 ## 7. Desain visual
 
-Wireframe awal ada di Figma ([Holiday.com — Wireframe Mobile (Copy)](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=0-1)) dan diregenerasi lewat Stitch. Sumber warna dan ukuran yang berlaku sekarang adalah kode aplikasi di `ui/theme/` (`Color.kt`, `Type.kt`, `Shape.kt`, `Theme.kt`). Ringkasannya ada di `design-system.md`.
+Susunan layar berawal dari [wireframe di Figma](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-), lalu diolah menjadi desain UI lewat Stitch. Sumber warna dan ukuran yang berlaku sekarang adalah kode aplikasi di `ui/theme/` (`Color.kt`, `Type.kt`, `Shape.kt`, `Theme.kt`). Ringkasannya ada di `design-system.md`.
 
 ### 7.1 Arah
 
@@ -954,7 +954,7 @@ Setiap permintaan membawa header `apikey` berisi *publishable key*. Permintaan y
 
 | Aspek | Ketentuan | Keadaan di 0.2.6 |
 |---|---|---|
-| Kecepatan | Pindah tab tanpa jeda, gulir lancar di HP kelas menengah | Dioptimalkan, belum diukur di HP fisik |
+| Kecepatan | Pindah tab tanpa jeda, gulir lancar di HP kelas menengah | Dicoba di HP fisik dan terasa lancar. Angka FPS tidak diukur |
 | Tanpa internet | Katalog, pencarian, pesanan, dan voucher tetap berjalan | Terpenuhi. Masuk akun tetap butuh internet |
 | Keamanan sesi | Token terenkripsi Android Keystore, diperpanjang otomatis | Terpenuhi |
 | Keamanan server | HTTPS dan Row Level Security | Terpenuhi |
@@ -979,9 +979,9 @@ Setiap permintaan membawa header `apikey` berisi *publishable key*. Permintaan y
 - [x] Setelah keluar, tombol kembali tidak membuka halaman akun sebelumnya.
 - [x] Berganti akun menampilkan profil yang benar, dan sesi tetap ada setelah aplikasi dibuka ulang.
 - [x] Akun Google tercatat di Supabase Auth dan `profiles`.
-- [x] Hapus akun menghapus akun dan profil di server.
-- [ ] Ganti akun Google dan hapus akun asli diuji di HP fisik.
-- [ ] Kelancaran gulir diukur di HP fisik.
+- [x] Hapus akun Google dari aplikasi ikut menghapus akun di Supabase. Diuji di HP fisik, 16 Desember 2026.
+- [x] Gulir terasa lancar di HP fisik.
+- [ ] Ganti akun Google diuji di HP fisik.
 
 ### 14.2 Tes otomatis
 
@@ -1015,7 +1015,7 @@ Tiga belas tes instrumentasi, semuanya lulus pada 15 Desember 2026.
 |---|---|---|
 | P13 | Proposal | Cakupan, wireframe, dan rancangan data disusun |
 | P14 | Pengembangan | Semua layar, pemesanan, voucher, notifikasi, dan akun Supabase selesai |
-| P15 | Pengujian | 13 tes otomatis lulus. Uji di HP fisik berjalan |
+| P15 | Pengujian | 13 tes otomatis lulus. Login, hapus akun, dan gulir diuji di HP fisik |
 | P16 | Demo | Demo ±3 menit: masuk dengan Google, cari dan pesan hotel, voucher tanpa internet, satu keadaan gagal |
 
 ---
@@ -1107,86 +1107,85 @@ Tangkapan layar dari emulator Android, 16 Desember 2026. Akun yang tampil adalah
 |---|
 | ![HL-23 Keamanan dan perangkat](assets/app/hl-23-keamanan.png) |
 
-### 18.2 Wireframe awal di Figma
+### 18.2 Wireframe di Figma
 
-Wireframe ini dibuat sebelum aplikasi dibangun dan masih memakai warna awal. Simpan sebagai catatan proses, bukan acuan tampilan. Ketuk nama layar untuk membukanya di Figma.
+Wireframe *low-fidelity* abu-abu ini menjadi dasar susunan layar sebelum desain dan aplikasi dibuat. Nama, hotel, dan harga di dalamnya adalah contoh. Alur masuk dan beberapa tombol sudah berubah di aplikasi; tampilan yang berlaku ada di bagian 18.1. Ketuk nama layar untuk membukanya di [Figma](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-).
 
-#### Masuk
+#### Masuk dan profil awal
 
-| [HL-01 · Splash](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-3) | [HL-02 · Perkenalan](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-9) | [HL-03 · Masuk atau daftar](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-20) |
+| [HL-01 · Splash](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-3) | [HL-02 · Perkenalan](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-9) | [HL-03 · Masuk atau daftar](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-20) |
 |---|---|---|
-| ![HL-01 Splash](assets/figma/hl-01-splash.png) | ![HL-02 Perkenalan](assets/figma/hl-02-perkenalan.png) | ![HL-03 Masuk atau daftar](assets/figma/hl-03-masuk.png) |
+| ![HL-01 · Splash](assets/figma/hl-01-splash.png) | ![HL-02 · Perkenalan](assets/figma/hl-02-perkenalan.png) | ![HL-03 · Masuk atau daftar](assets/figma/hl-03-masuk-atau-daftar.png) |
 
-| [HL-04 · Kode OTP](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-40) | [HL-05 · Lengkapi profil](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-62) |
+| [HL-04 · Kode OTP](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-40) | [HL-05 · Lengkapi profil](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-62) |
 |---|---|
-| ![HL-04 Kode OTP](assets/figma/hl-04-otp.png) | ![HL-05 Lengkapi profil](assets/figma/hl-05-lengkapi-profil.png) |
+| ![HL-04 · Kode OTP](assets/figma/hl-04-kode-otp.png) | ![HL-05 · Lengkapi profil](assets/figma/hl-05-lengkapi-profil.png) |
 
 #### Beranda dan pencarian
 
-| [HL-06 · Beranda](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-77) | [HL-07 · Pencarian](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-137) | [HL-08 · Hasil pencarian](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-200) |
+| [HL-06 · Beranda](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=5-4) | [HL-07 · Pencarian](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=5-68) | [HL-08 · Hasil Pencarian](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=5-119) |
 |---|---|---|
-| ![HL-06 Beranda](assets/figma/hl-06-beranda.png) | ![HL-07 Pencarian](assets/figma/hl-07-pencarian.png) | ![HL-08 Hasil pencarian](assets/figma/hl-08-hasil.png) |
+| ![HL-06 · Beranda](assets/figma/hl-06-beranda.png) | ![HL-07 · Pencarian](assets/figma/hl-07-pencarian.png) | ![HL-08 · Hasil Pencarian](assets/figma/hl-08-hasil-pencarian.png) |
 
-| [HL-09 · Detail produk](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-224) |
-|---|
-| ![HL-09 Detail produk](assets/figma/hl-09-detail.png) |
+| [HL-09 · Detail Produk](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=5-169) | [Variasi 1 · Pencarian pesawat](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-622) | [Variasi 2 · Pencarian kereta](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-666) |
+|---|---|---|
+| ![HL-09 · Detail Produk](assets/figma/hl-09-detail-produk.png) | ![Variasi 1 · Pencarian pesawat](assets/figma/variasi-1-pencarian-pesawat.png) | ![Variasi 2 · Pencarian kereta](assets/figma/variasi-2-pencarian-kereta.png) |
 
 #### Pemesanan dan pembayaran
 
-| [HL-10 · Data pemesan](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-251) | [HL-11 · Pembayaran (QRIS)](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-277) | [HL-12 · Konfirmasi](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-306) |
+| [HL-10 · Data Pemesan](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=5-216) | [HL-10 · Data Pemesan terisi](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=5-322) | [HL-10 · Pilih penumpang tersimpan](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=5-287) |
 |---|---|---|
-| ![HL-10 Data pemesan](assets/figma/hl-10-data-pemesan.png) | ![HL-11 Pembayaran (QRIS)](assets/figma/hl-11-pembayaran.png) | ![HL-12 Konfirmasi](assets/figma/hl-12-konfirmasi.png) |
+| ![HL-10 · Data Pemesan](assets/figma/hl-10-data-pemesan.png) | ![HL-10 · Data Pemesan terisi](assets/figma/hl-10-data-pemesan-terisi.png) | ![HL-10 · Pilih penumpang tersimpan](assets/figma/hl-10-pilih-penumpang-tersimpan.png) |
 
-| [HL-13 · E-tiket / voucher](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-325) |
-|---|
-| ![HL-13 E-tiket / voucher](assets/figma/hl-13-voucher.png) |
+| [HL-11 · E-wallet](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-6) | [HL-11 · Kartu debit](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-4) | [HL-11 · Pembayaran](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-277) |
+|---|---|---|
+| ![HL-11 · E-wallet](assets/figma/hl-11-e-wallet.png) | ![HL-11 · Kartu debit](assets/figma/hl-11-kartu-debit.png) | ![HL-11 · Pembayaran](assets/figma/hl-11-pembayaran.png) |
 
-#### Pesanan
+| [HL-11 · Transfer bank](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-8) | [HL-11 · Tunai](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-2) | [Variasi 3 · Instruksi QRIS](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-706) |
+|---|---|---|
+| ![HL-11 · Transfer bank](assets/figma/hl-11-transfer-bank.png) | ![HL-11 · Tunai](assets/figma/hl-11-tunai.png) | ![Variasi 3 · Instruksi QRIS](assets/figma/variasi-3-instruksi-qris.png) |
 
-| [HL-14 · Pesanan](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-347) | [HL-16 · Batal dan refund](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-399) |
+| [Instruksi · E-wallet](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-7) | [Instruksi · Kartu debit](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-5) | [Instruksi · Transfer bank](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-9) |
+|---|---|---|
+| ![Instruksi · E-wallet](assets/figma/instruksi-e-wallet.png) | ![Instruksi · Kartu debit](assets/figma/instruksi-kartu-debit.png) | ![Instruksi · Transfer bank](assets/figma/instruksi-transfer-bank.png) |
+
+| [Instruksi · Tunai](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-3) | [HL-12 · Konfirmasi](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-306) | [Konfirmasi · Pesanan tunai diajukan](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-235) |
+|---|---|---|
+| ![Instruksi · Tunai](assets/figma/instruksi-tunai.png) | ![HL-12 · Konfirmasi](assets/figma/hl-12-konfirmasi.png) | ![Konfirmasi · Pesanan tunai diajukan](assets/figma/konfirmasi-pesanan-tunai-diajukan.png) |
+
+| [HL-13 · E-tiket / voucher](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-325) | [Variasi 4 · Harga berubah](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-725) | [Variasi 5 · Waktu bayar habis](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-742) |
+|---|---|---|
+| ![HL-13 · E-tiket / voucher](assets/figma/hl-13-e-tiket-voucher.png) | ![Variasi 4 · Harga berubah](assets/figma/variasi-4-harga-berubah.png) | ![Variasi 5 · Waktu bayar habis](assets/figma/variasi-5-waktu-bayar-habis.png) |
+
+#### Pesanan dan aktivitas
+
+| [HL-14 · Pesanan](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-347) | [HL-15 · Detail pesanan](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-378) | [HL-16 · Batal dan refund](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-399) |
+|---|---|---|
+| ![HL-14 · Pesanan](assets/figma/hl-14-pesanan.png) | ![HL-15 · Detail pesanan](assets/figma/hl-15-detail-pesanan.png) | ![HL-16 · Batal dan refund](assets/figma/hl-16-batal-dan-refund.png) |
+
+| [HL-17 · Tersimpan](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-422) | [HL-18 · Notifikasi](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-454) |
 |---|---|
-| ![HL-14 Pesanan](assets/figma/hl-14-pesanan.png) | ![HL-16 Batal dan refund](assets/figma/hl-16-batal-refund.png) |
+| ![HL-17 · Tersimpan](assets/figma/hl-17-tersimpan.png) | ![HL-18 · Notifikasi](assets/figma/hl-18-notifikasi.png) |
 
-#### Akun
+#### Akun dan pengaturan
 
-| [HL-19 · Akun](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-470) |
+| [HL-19 · Akun](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-470) | [HL-20 · Ubah profil](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-511) | [HL-21 · Penumpang tersimpan](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-531) |
+|---|---|---|
+| ![HL-19 · Akun](assets/figma/hl-19-akun.png) | ![HL-20 · Ubah profil](assets/figma/hl-20-ubah-profil.png) | ![HL-21 · Penumpang tersimpan](assets/figma/hl-21-penumpang-tersimpan.png) |
+
+| [HL-22 · Pengaturan](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-551) | [HL-23 · Keamanan dan perangkat](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-571) | [HL-24 · Pusat bantuan](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-587) |
+|---|---|---|
+| ![HL-22 · Pengaturan](assets/figma/hl-22-pengaturan.png) | ![HL-23 · Keamanan dan perangkat](assets/figma/hl-23-keamanan-dan-perangkat.png) | ![HL-24 · Pusat bantuan](assets/figma/hl-24-pusat-bantuan.png) |
+
+| [HL-25 · Konfirmasi keluar](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-607) |
 |---|
-| ![HL-19 Akun](assets/figma/hl-19-akun.png) |
+| ![HL-25 · Konfirmasi keluar](assets/figma/hl-25-konfirmasi-keluar.png) |
 
-#### Wireframe lain
+#### Keadaan data
 
-- [Login · Animasi gelombang biru laut](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=96-22)
-- [Variasi 1 · Pencarian pesawat](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-622)
-- [Variasi 2 · Pencarian kereta](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-666)
-- [Rekomendasi · Vila Sawah Ubud](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=84-40)
-- [Rekomendasi · Hotel Pesisir Bali](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=84-83)
-- [Rekomendasi · Vila Tebing Uluwatu](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=84-128)
-- [HL-10 · Pilih penumpang tersimpan](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=11-280)
-- [HL-10 · Data pemesan terisi](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=11-315)
-- [Variasi 3 · Instruksi QRIS](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-706)
-- [HL-11 · Tunai](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-2)
-- [Instruksi · Tunai](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-3)
-- [Konfirmasi · Pesanan tunai diajukan](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-235)
-- [HL-11 · Kartu debit](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-4)
-- [Instruksi · Kartu debit](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-5)
-- [HL-11 · E-wallet](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-6)
-- [Instruksi · E-wallet](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-7)
-- [HL-11 · Transfer bank](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-8)
-- [Instruksi · Transfer bank](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=27-9)
-- [Variasi 4 · Harga berubah](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-725)
-- [Variasi 5 · Waktu bayar habis](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-742)
-- [HL-15 · Detail pesanan](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-378)
-- [HL-17 · Tersimpan](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-422)
-- [HL-18 · Notifikasi](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-454)
-- [HL-20 · Ubah profil](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-511)
-- [HL-21 · Penumpang tersimpan](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-531)
-- [HL-22 · Pengaturan](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-551)
-- [HL-23 · Keamanan dan perangkat](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-571)
-- [HL-24 · Pusat bantuan](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-587)
-- [HL-25 · Konfirmasi keluar](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-607)
-- [Variasi 6 · Memuat](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-752)
-- [Variasi 7 · Kosong](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-764)
-- [Variasi 8 · Gagal](https://www.figma.com/design/uA7crJ6VwWLpZMgUlH64Gz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-775)
+| [Variasi 6 · Memuat](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-752) | [Variasi 7 · Kosong](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-764) | [Variasi 8 · Gagal](https://www.figma.com/design/Ij52BRiHu6HdsuyfPACEXz/Holiday.com-%E2%80%94-Wireframe-Mobile--Copy-?node-id=2-775) |
+|---|---|---|
+| ![Variasi 6 · Memuat](assets/figma/variasi-6-memuat.png) | ![Variasi 7 · Kosong](assets/figma/variasi-7-kosong.png) | ![Variasi 8 · Gagal](assets/figma/variasi-8-gagal.png) |
 
 ---
 
