@@ -981,7 +981,7 @@ Setiap permintaan membawa header `apikey` berisi *publishable key*. Permintaan y
 - [x] Akun Google tercatat di Supabase Auth dan `profiles`.
 - [x] Hapus akun Google dari aplikasi ikut menghapus akun di Supabase. Diuji di HP fisik, 16 Desember 2026.
 - [x] Gulir terasa lancar di HP fisik.
-- [ ] Ganti akun Google diuji di HP fisik.
+- [x] Ganti akun Google diuji di HP fisik.
 
 ### 14.2 Tes otomatis
 
