@@ -95,6 +95,9 @@ import com.holiday.travel.dateRange
 import com.holiday.travel.displayName
 import com.holiday.travel.facilities
 import com.holiday.travel.money
+import com.holiday.travel.roomNightPrice
+import androidx.compose.material3.HorizontalDivider
+import java.time.temporal.ChronoUnit
 import com.holiday.travel.score
 import com.holiday.travel.shortDate
 import com.holiday.travel.ui.components.ButtonKind
@@ -474,10 +477,10 @@ private fun heldOrder(vm: HolidayViewModel, nav: NavController, id: String): Loc
 internal fun PaymentScreen(vm: HolidayViewModel, nav: NavController, id: String) {
     val notice = rememberNotice()
     val o = heldOrder(vm, nav, id) ?: return
-    var method by rememberSaveable { mutableStateOf(o.method) }
+    var method by rememberSaveable { mutableStateOf(o.method.ifBlank { "QRIS" }) }
     var promo by rememberSaveable { mutableStateOf(o.promo) }
     var applied by rememberSaveable { mutableStateOf(o.promo) }
-    var discount by remember { mutableStateOf(o.discount) }
+    var discount by rememberSaveable { mutableStateOf(o.discount) }
     var promoError by remember { mutableStateOf<String?>(null) }
     val left = rememberRemaining(o.deadline)
     LaunchedEffect(left == 0L) { if (left == 0L) vm.touch() }
@@ -552,10 +555,65 @@ internal fun PaymentScreen(vm: HolidayViewModel, nav: NavController, id: String)
                 }
             }
         }
-        InfoCard("Ringkasan harga", "Subtotal ${money(o.subtotal)}" + (if (discount > 0) " · Potongan $applied ${money(discount)}" else "") +
-            " · Sudah termasuk pajak dan biaya")
+        PriceSummary(vm, o, applied, discount)
         Text("Mode demo: tidak ada uang yang ditarik. Pembayaran hanya disimulasikan di HP ini.",
             style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
+    }
+}
+
+@Composable
+private fun PriceSummary(vm: HolidayViewModel, order: LocalOrder, promo: String, discount: Long) {
+    val count = order.quantity
+    val hotel = order.kind.equals("hotel", true)
+    val rates = remember(order, vm.catalog) {
+        if (hotel) {
+            val property = vm.hotel(order.productId.substringBefore(':'))
+            val room = vm.catalog.rooms.find { it.code == order.productId.substringAfter(':') }
+            val nights = ChronoUnit.DAYS.between(order.start, order.end).toInt()
+            // Only show current catalog rates if they reconcile with the held price.
+            val nightly = if (property != null && room != null) List(nights) { index ->
+                val date = order.start.plusDays(index.toLong())
+                shortDate(date) to roomNightPrice(property, room, date)
+            } else emptyList()
+            if (nightly.sumOf { it.second } * count == order.subtotal &&
+                nightly.firstOrNull()?.second == order.unitPrice
+            ) nightly else emptyList()
+        } else {
+            val remaining = order.subtotal - order.unitPrice * count
+            buildList {
+                add("Berangkat · ${shortDate(order.start)}" to order.unitPrice)
+                if (remaining > 0) add("Pulang · ${shortDate(order.end)}" to remaining / count)
+            }
+        }
+    }
+    HolidayCard(padding = Space.Md) {
+        Text("Ringkasan harga", style = MaterialTheme.typography.titleLarge, color = HolidayColors.Ink)
+        Text(order.title, style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
+        Text(order.detail, style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
+        HorizontalDivider(Modifier.padding(vertical = Space.Sm), color = HolidayColors.OutlineSoft)
+        val unit = if (hotel) "kamar" else "tiket"
+        if (rates.isEmpty()) {
+            PriceLine(dateRange(order.start, order.end), money(order.subtotal))
+        }
+        rates.forEach { (label, price) ->
+            PriceLine("$label\n$count $unit × ${money(price)}", money(price * count))
+        }
+        HorizontalDivider(Modifier.padding(vertical = Space.Sm), color = HolidayColors.OutlineSoft)
+        PriceLine("Subtotal", money(order.subtotal))
+        PriceLine("Pajak dan biaya", "Sudah termasuk")
+        if (discount > 0) PriceLine("Diskon $promo", "−${money(discount)}")
+        else PriceLine("Diskon promo", money(0L))
+        HorizontalDivider(Modifier.padding(vertical = Space.Sm), color = HolidayColors.OutlineSoft)
+        PriceLine("Total bayar", money(order.subtotal - discount), total = true)
+    }
+}
+
+@Composable
+private fun PriceLine(label: String, value: String, total: Boolean = false) {
+    val style = if (total) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
+        Text(label, Modifier.weight(1f), style = style, color = HolidayColors.Ink)
+        Text(value, style = style, color = if (total) HolidayColors.Brand else HolidayColors.Ink)
     }
 }
 
@@ -564,7 +622,6 @@ internal fun PaymentScreen(vm: HolidayViewModel, nav: NavController, id: String)
 @Composable
 internal fun InstructionScreen(vm: HolidayViewModel, nav: NavController, id: String) {
     val notice = rememberNotice()
-    val context = LocalContext.current
     val o = heldOrder(vm, nav, id) ?: return
     val left = rememberRemaining(o.deadline)
     LaunchedEffect(left == 0L) { if (left == 0L) vm.touch() }
@@ -602,14 +659,8 @@ internal fun InstructionScreen(vm: HolidayViewModel, nav: NavController, id: Str
                 Text(money(o.total), style = MaterialTheme.typography.titleLarge, color = HolidayColors.Deep)
             }
         }
+        PaymentCode(o)
         when (o.method) {
-            "QRIS" -> HolidayCard(padding = Space.Xl) {
-                val qr = remember(o.code) { BookingTicket.qr("PAY-" + o.code).asImageBitmap() }
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.Md)) {
-                    Image(qr, "Kode QR pembayaran ${o.code}", Modifier.size(160.dp).clip(Radius.Lg).border(2.dp, HolidayColors.Ink, Radius.Lg).padding(Space.Sm))
-                    Text("Pindai kode dengan aplikasi pembayaran", style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
-                }
-            }
             "Tunai" -> Steps("Ketentuan bayar tunai", listOf("Pesanan langsung tercatat di Holiday.com.",
                 "Pembayaran ${money(o.total)} dilakukan di resepsionis saat check-in.", "Siapkan kartu identitas sesuai nama pemesan."))
             "Kartu debit" -> {
@@ -619,25 +670,7 @@ internal fun InstructionScreen(vm: HolidayViewModel, nav: NavController, id: Str
             }
             "E-wallet" -> Steps("Langkah pembayaran", listOf("Buka aplikasi e-wallet di HP.", "Periksa tagihan Holiday.com sebesar ${money(o.total)}.",
                 "Setujui pembayaran dengan PIN."))
-            else -> {
-                val va = "8808 " + o.code.filter(Char::isLetterOrDigit).map { (it.code % 10).toString() }.joinToString("").take(8).chunked(4).joinToString(" ")
-                HolidayCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Virtual account demo", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
-                            Text(va, style = MonoSmall, color = HolidayColors.InkMuted)
-                        }
-                        Row(Modifier.heightIn(min = 44.dp).clip(Radius.Pill).background(HolidayColors.Mist)
-                            .clickable(role = Role.Button) {
-                                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Virtual account", va.replace(" ", "")))
-                                notice("Nomor VA disalin")
-                            }.padding(horizontal = 14.dp, vertical = Space.Sm), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Outlined.ContentCopy, null, tint = HolidayColors.Brand, modifier = Modifier.size(16.dp))
-                            Text("Salin", style = MaterialTheme.typography.labelSmall, color = HolidayColors.Brand)
-                        }
-                    }
-                }
+            "Transfer bank" -> {
                 Steps("Cara transfer", listOf("Buka aplikasi mobile banking atau ATM.", "Pilih menu Transfer Virtual Account.",
                     "Masukkan nomor VA dan konfirmasi nominal ${money(o.total)}."))
             }
@@ -645,6 +678,41 @@ internal fun InstructionScreen(vm: HolidayViewModel, nav: NavController, id: Str
     }
 }
 
+
+@Composable
+internal fun PaymentCode(o: LocalOrder) {
+    val context = LocalContext.current
+    val notice = rememberNotice()
+    when (o.method) {
+        "QRIS" -> HolidayCard(padding = Space.Xl) {
+            val qr = remember(o.code) { BookingTicket.qr("PAY-" + o.code).asImageBitmap() }
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.Md)) {
+                Image(qr, "Kode QR pembayaran ${o.code}", Modifier.size(160.dp).clip(Radius.Lg).border(2.dp, HolidayColors.Ink, Radius.Lg).padding(Space.Sm))
+                Text("QRIS demo · Tidak untuk pembayaran nyata", style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
+            }
+        }
+        "Transfer bank" -> {
+            val va = "8808 " + o.code.filter(Char::isLetterOrDigit).map { (it.code % 10).toString() }.joinToString("").take(8).chunked(4).joinToString(" ")
+            HolidayCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Virtual account demo", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
+                        Text(va, style = MonoSmall, color = HolidayColors.InkMuted)
+                    }
+                    Row(Modifier.heightIn(min = 44.dp).clip(Radius.Pill).background(HolidayColors.Mist)
+                        .clickable(role = Role.Button) {
+                            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Virtual account", va.replace(" ", "")))
+                            notice("Nomor VA disalin")
+                        }.padding(horizontal = 14.dp, vertical = Space.Sm), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Outlined.ContentCopy, null, tint = HolidayColors.Brand, modifier = Modifier.size(16.dp))
+                        Text("Salin", style = MaterialTheme.typography.labelSmall, color = HolidayColors.Brand)
+                    }
+                }
+            }
+        }
+    }
+}
 @Composable
 private fun Steps(title: String, lines: List<String>) {
     HolidayCard {

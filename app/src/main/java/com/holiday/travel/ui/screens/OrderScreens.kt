@@ -34,6 +34,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import com.holiday.travel.ui.components.rememberRemaining
+import com.holiday.travel.ui.components.mmss
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -228,7 +230,9 @@ internal fun OrderDetailScreen(vm: HolidayViewModel, nav: NavController, id: Str
     val canReview = hotel && o.status == "COMPLETED" && !vm.reviewed(id)
     Page(title = "Detail pesanan", onBack = { nav.popBackStack() }, footer = {
         when {
-            o.status == "HELD" -> HolidayButton("Lanjutkan pembayaran", { nav.navigate(Route.payment(id)) })
+            o.status == "HELD" -> HolidayButton("Lanjutkan pembayaran", {
+                nav.navigate(if (o.method.isBlank()) Route.payment(id) else Route.instruction(id))
+            })
             o.status in setOf("CONFIRMED", "COMPLETED") -> HolidayButton(if (hotel) "Buka voucher" else "Buka e-tiket", { nav.navigate(Route.voucher(id)) })
         }
     }) {
@@ -239,6 +243,19 @@ internal fun OrderDetailScreen(vm: HolidayViewModel, nav: NavController, id: Str
             }
             Text("${o.code} · ${dateRange(o.start, o.end)}", style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
             Text(o.detail, style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
+        }
+        if (o.status == "HELD") {
+            val left = rememberRemaining(o.deadline)
+            LaunchedEffect(left == 0L) { if (left == 0L) vm.touch() }
+            if (left > 0L) {
+                InfoCard("Total pembayaran · ${money(o.total)}",
+                    o.method.ifBlank { "Belum pilih metode" } + " · Sisa waktu ${mmss(left)}" +
+                        if (o.discount > 0) " · Potongan ${o.promo} ${money(o.discount)}" else "")
+                PaymentCode(o)
+                if (o.method.isNotBlank()) {
+                    HolidayButton("Ubah metode pembayaran", { nav.navigate(Route.payment(id)) }, kind = ButtonKind.Secondary)
+                }
+            }
         }
         HolidayCard {
             Text("Status pesanan", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
@@ -252,7 +269,7 @@ internal fun OrderDetailScreen(vm: HolidayViewModel, nav: NavController, id: Str
                 }
             }
         }
-        InfoCard("Total pembayaran", money(o.total) + " · " + o.method + if (o.discount > 0) " · Potongan ${o.promo} ${money(o.discount)}" else "")
+        if (o.status != "HELD") InfoCard("Total pembayaran", money(o.total) + " · " + o.method.ifBlank { "Belum pilih metode" } + if (o.discount > 0) " · Potongan ${o.promo} ${money(o.discount)}" else "")
         refund?.let { (amount, fee) -> InfoCard("Refund", "${money(amount)} dikembalikan · biaya ${money(fee)}") }
         if (canReview) HolidayButton("Beri ulasan", { nav.navigate(Route.review(id)) }, kind = ButtonKind.Primary)
         HolidayButton("Pusat bantuan", { nav.navigate(Route.help(id)) }, kind = ButtonKind.Secondary)

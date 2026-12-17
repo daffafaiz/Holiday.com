@@ -642,7 +642,7 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
     fun hold(contact: String, email: String, phone: String, travelers: List<String>): Result<String> = runCatching {
         val d = requireNotNull(draft) { "Pilihan pesanan hilang. Pilih kamar atau tiket lagi." }
         bookings.hold(requireNotNull(owner), d.request, d.rate.offer, contact.trim(), email.trim(), phone.trim(),
-            travelers.map { it.trim() }, "QRIS", "")
+            travelers.map { it.trim() }, "", "")
     }.also { touch() }
 
     fun order(id: String): LocalOrder? = owner?.let { bookings.get(it, id) }

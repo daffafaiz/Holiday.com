@@ -55,6 +55,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -380,7 +382,7 @@ internal fun HomeScreen(vm: HolidayViewModel, nav: NavController, isActive: Bool
                     verticalArrangement = Arrangement.spacedBy(Space.Md)
                 ) {
                     SectionTitle("Promo spesial untukmu")
-                    PromoCarousel(isActive && !listState.isScrollInProgress)
+                    PromoCarousel(vm.owner, isActive && !listState.isScrollInProgress)
                 }
             }
 
@@ -573,9 +575,18 @@ private fun HeroRecommendationCarousel(
 
 /** Slideshow kode promo otomatis setiap 4,5 detik dengan tema Merah Scarlet sesuai referensi. */
 @Composable
-private fun PromoCarousel(isActive: Boolean = true) {
+private fun PromoCarousel(owner: String?, isActive: Boolean) {
     val context = LocalContext.current
     val notice = rememberNotice()
+    val prefs = remember(context) {
+        context.getSharedPreferences("saved_promos", android.content.Context.MODE_PRIVATE)
+    }
+    val key = owner?.let { "account:$it" } ?: "guest"
+    var savedCodes by remember(key, prefs) {
+        mutableStateOf(prefs.getStringSet(key, emptySet()).orEmpty().toSet())
+    }
+    val allSaved = appPromos.all { it.code in savedCodes }
+    var showSaved by remember(key) { mutableStateOf(false) }
     val pagerState = rememberPagerState(pageCount = { appPromos.size })
     val reduceMotion = LocalReduceMotion.current
     var openedPromo by remember { mutableStateOf<PromoItem?>(null) }
@@ -698,6 +709,43 @@ private fun PromoCarousel(isActive: Boolean = true) {
                 )
             }
         }
+        TextButton(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                if (allSaved) {
+                    showSaved = true
+                } else {
+                    savedCodes = savedCodes + appPromos.map { it.code }
+                    prefs.edit().putStringSet(key, savedCodes).apply()
+                    notice("Semua promo tersimpan di perangkat ini.")
+                }
+            }
+        ) {
+            Text(
+                if (allSaved) "Lihat promo tersimpan (${appPromos.size})" else "Simpan semua promo",
+                color = HolidayColors.Promo
+            )
+        }
+    }
+
+    if (showSaved) {
+        AlertDialog(
+            onDismissRequest = { showSaved = false },
+            title = { Text("Promo tersimpan") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    appPromos.filter { it.code in savedCodes }.forEach { promo ->
+                        TextButton(onClick = { copyCode(promo.code); showSaved = false }) {
+                            Text("Salin ${promo.code}", color = HolidayColors.Promo)
+                        }
+                        Text(promo.terms, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSaved = false }) { Text("Tutup") }
+            }
+        )
     }
 
     openedPromo?.let { p ->
