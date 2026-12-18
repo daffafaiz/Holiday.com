@@ -25,10 +25,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
@@ -509,39 +507,10 @@ internal fun PaymentScreen(vm: HolidayViewModel, nav: NavController, id: String)
         StepPills(1)
         InfoCard("Selesaikan dalam ${mmss(left)}", if (o.kind.equals("hotel", true)) "Stok kamar ditahan selama waktu pembayaran."
             else "Kursi ditahan selama waktu pembayaran.")
-        HolidayCard(color = HolidayColors.PromoSoft.copy(alpha = 0.55f)) {
+        HolidayCard {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-                Tag("PROMO", Tone.PromoSolid)
-                Text("Kode promo & diskon", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
-            }
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(vertical = Space.Xs),
-                horizontalArrangement = Arrangement.spacedBy(Space.Sm)
-            ) {
-                appPromos.forEach { item ->
-                    val isApplied = applied == item.code
-                    Text(
-                        item.code,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isApplied) Color.White else HolidayColors.OnPromoSoft,
-                        modifier = Modifier
-                            .clip(Radius.Pill)
-                            .background(if (isApplied) HolidayColors.Promo else HolidayColors.Surface)
-                            .border(1.dp, HolidayColors.Promo.copy(alpha = 0.45f), Radius.Pill)
-                            .clickable(role = Role.Button) {
-                                promo = item.code
-                                promoError = null
-                                vm.promoPreview(item.code, o.subtotal)
-                                    .onSuccess { discount = it; applied = item.code; notice("Potongan ${money(it)} diterapkan") }
-                                    .onFailure { promoError = it.message }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-                LabeledField("Kode", promo, { promo = it.uppercase(); promoError = null }, Modifier.weight(1f),
-                    placeholder = "Masukkan kode promo", error = promoError)
+                LabeledField("Kode promo", promo, { promo = it.trim().uppercase(); promoError = null }, Modifier.weight(1f),
+                    placeholder = "Masukkan kode", error = promoError)
                 HolidayButton(if (applied.isNotEmpty() && applied == promo) "Hapus" else "Terapkan", {
                     if (applied.isNotEmpty() && applied == promo) { applied = ""; promo = ""; discount = 0 }
                     else vm.promoPreview(promo, o.subtotal).onSuccess { discount = it; applied = promo.trim().uppercase(); notice("Potongan ${money(it)} diterapkan") }
