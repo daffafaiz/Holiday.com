@@ -320,8 +320,9 @@ internal fun LoginScreen(vm: HolidayViewModel, nav: NavController) {
     var busy by remember { mutableStateOf(false) }
     var oauthBusy by remember { mutableStateOf<String?>(null) }
     var providers by remember { mutableStateOf(emptySet<String>()) }
-    // Daftar kosong berarti server belum terjangkau. Coba lagi agar tombol muncul setelah koneksi pulih.
+    // Google dapat dibuka langsung meski permintaan daftar provider gagal.
     LaunchedEffect(Unit) {
+        if (!SupabaseClient.configured) return@LaunchedEffect
         while (true) {
             providers = SupabaseClient.enabledProviders()
             if (providers.isNotEmpty()) break
@@ -332,6 +333,10 @@ internal fun LoginScreen(vm: HolidayViewModel, nav: NavController) {
 
     fun launchOAuth(provider: String) {
         if (busy || oauthBusy != null || vm.finishingOAuth) return
+        if (!SupabaseClient.configured) {
+            notice("Login Google memerlukan APK dengan konfigurasi Supabase. Gunakan akun uji untuk versi ini.")
+            return
+        }
         oauthBusy = provider
         scope.launch {
             vm.prepareOAuthUrl(provider)
@@ -483,7 +488,7 @@ internal fun LoginScreen(vm: HolidayViewModel, nav: NavController) {
                     }
                 }
 
-                if ("google" in providers) HolidayButton(
+                HolidayButton(
                     "Lanjutkan dengan Google",
                     { launchOAuth("google") },
                     kind = ButtonKind.Secondary,
