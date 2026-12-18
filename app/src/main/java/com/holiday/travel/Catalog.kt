@@ -97,6 +97,22 @@ private val hotelPhotos = mapOf(
         HotelPhoto(R.drawable.stay_1454804, "Kamar mandi"),
         HotelPhoto(R.drawable.stay_280232, "Dapur"),
     ),
+    "h14" to listOf(
+        HotelPhoto(R.drawable.stay_1454806, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_6585765, "Kamar mandi"),
+    ),
+    "h15" to listOf(
+        HotelPhoto(R.drawable.stay_271897, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_271800, "Kamar mandi"),
+    ),
+    "h16" to listOf(
+        HotelPhoto(R.drawable.stay_6585762, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_6316062, "Kamar mandi"),
+    ),
+    "h17" to listOf(
+        HotelPhoto(R.drawable.stay_210265, "Kamar tidur"),
+        HotelPhoto(R.drawable.stay_6316064, "Kamar mandi"),
+    ),
 )
 
 
