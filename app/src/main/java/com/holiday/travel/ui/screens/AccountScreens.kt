@@ -12,6 +12,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,6 +91,7 @@ import com.holiday.travel.ui.components.TextLink
 import com.holiday.travel.ui.components.Tone
 import com.holiday.travel.ui.components.rememberNotice
 import com.holiday.travel.ui.theme.HolidayColors
+import com.holiday.travel.ui.theme.appTheme
 import com.holiday.travel.ui.theme.Radius
 import com.holiday.travel.ui.theme.Space
 import java.io.File
@@ -127,7 +129,7 @@ internal fun SavedScreen(vm: HolidayViewModel, nav: NavController) {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.Sm)) {
                     Box(Modifier.fillMaxWidth().height(144.dp).clip(Radius.Xl)) {
                         Photo(vm.catalog.cover(h), h.displayName, Modifier.fillMaxWidth().height(144.dp))
-                        Box(Modifier.align(Alignment.TopEnd).padding(Space.Md).size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .95f))
+                        Box(Modifier.align(Alignment.TopEnd).padding(Space.Md).size(48.dp).clip(CircleShape).background(HolidayColors.Surface.copy(alpha = .95f))
                             .clickable(role = Role.Button) { vm.toggleSaved(h.code); notice("Dihapus dari Tersimpan") }
                             .semantics { contentDescription = "Hapus ${h.displayName} dari tersimpan" }, contentAlignment = Alignment.Center) {
                             Icon(Icons.Filled.Favorite, null, tint = HolidayColors.Error)
@@ -178,7 +180,7 @@ internal fun AccountScreen(vm: HolidayViewModel, nav: NavController) {
             }
             MenuCard("Penumpang tersimpan", "Kelola data penumpang") { nav.navigate(Route.Travelers) }
             MenuCard("Ulasan saya", "Riwayat ulasan") { nav.navigate("ulasan-saya") }
-            MenuCard("Pengaturan", "Notifikasi dan gerakan animasi") { nav.navigate(Route.Settings) }
+            MenuCard("Pengaturan", "Mode gelap, notifikasi, dan animasi") { nav.navigate(Route.Settings) }
             MenuCard("Keamanan dan perangkat", "Sesi di HP ini dan hapus akun") { nav.navigate(Route.Security) }
             MenuCard("Pusat bantuan", "FAQ dan tiket bantuan") { nav.navigate(Route.help()) }
         }
@@ -284,7 +286,7 @@ internal fun EditProfileScreen(vm: HolidayViewModel, nav: NavController) {
             Modifier
                 .fillMaxWidth()
                 .clip(Radius.Xl)
-                .background(Brush.linearGradient(listOf(HolidayColors.Brand, HolidayColors.Deep)))
+                .background(Brush.linearGradient(listOf(HolidayColors.Brand, HolidayColors.DeepFill)))
                 .clickable(role = Role.Button, onClickLabel = "Ubah foto profil") { showPhotoSheet = true }
                 .padding(Space.Xl),
             verticalAlignment = Alignment.CenterVertically,
@@ -303,11 +305,11 @@ internal fun EditProfileScreen(vm: HolidayViewModel, nav: NavController) {
                         .align(Alignment.BottomEnd)
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(Color.White)
+                        .background(HolidayColors.Surface)
                         .border(1.5.dp, HolidayColors.Brand, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Outlined.PhotoCamera, null, tint = HolidayColors.Brand, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.PhotoCamera, null, tint = HolidayColors.BrandText, modifier = Modifier.size(16.dp))
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
@@ -458,6 +460,7 @@ internal fun TravelersScreen(vm: HolidayViewModel, nav: NavController) {
 internal fun SettingsScreen(vm: HolidayViewModel, nav: NavController) {
     val context = LocalContext.current
     val notice = rememberNotice()
+    var dark by rememberSaveable { mutableStateOf(HolidayColors.dark) }
     var pay by rememberSaveable { mutableStateOf(vm.preference("pay")) }
     var trip by rememberSaveable { mutableStateOf(vm.preference("trip")) }
     var promo by rememberSaveable { mutableStateOf(vm.preference("promo")) }
@@ -470,10 +473,13 @@ internal fun SettingsScreen(vm: HolidayViewModel, nav: NavController) {
     }
     Page(title = "Pengaturan", onBack = { nav.popBackStack() }, gap = Space.Sm, footer = {
         HolidayButton("Simpan pengaturan", {
+            appTheme.save(context.getSharedPreferences("holiday_ui", android.content.Context.MODE_PRIVATE), dark)
             vm.setPreference("pay", pay); vm.setPreference("trip", trip); vm.setPreference("promo", promo); vm.setPreference("motion", motion)
             notice("Pengaturan tersimpan"); nav.popBackStack()
         })
     }) {
+        SectionTitle("Tampilan", style = MaterialTheme.typography.titleLarge)
+        Toggle("Mode gelap", "Gunakan warna gelap di perangkat ini", dark) { dark = it }
         SectionTitle("Notifikasi", style = MaterialTheme.typography.titleLarge)
         Toggle("Pembayaran dan tiket", "Kabar saat voucher atau e-tiket terbit", pay) { pay = it; needPermission(it) }
         Toggle("Pengingat perjalanan", "Satu pengingat saat check-in besok atau hari ini", trip) { trip = it; needPermission(it) }
@@ -487,7 +493,7 @@ internal fun SettingsScreen(vm: HolidayViewModel, nav: NavController) {
 private fun Toggle(title: String, hint: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(Radius.Xl)
         .background(if (on) HolidayColors.Mist.copy(alpha = .7f) else HolidayColors.Surface)
-        .clickable(role = Role.Switch) { onChange(!on) }.padding(horizontal = Space.Lg, vertical = Space.Md),
+        .toggleable(value = on, role = Role.Switch, onValueChange = onChange).padding(horizontal = Space.Lg, vertical = Space.Md),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyMedium, color = if (on) HolidayColors.OnMist else HolidayColors.Ink)

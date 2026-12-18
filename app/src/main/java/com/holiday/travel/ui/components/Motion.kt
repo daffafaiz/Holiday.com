@@ -386,11 +386,11 @@ fun GlassNav(current: Tab?, modifier: Modifier = Modifier, onSelect: (Tab) -> Un
             )
             .border(0.5.dp, Color(0xFF0F172A).copy(alpha = 0.08f), GlassOuterShape)
             .clip(GlassOuterShape)
-            .background(Color(0xF2F5FAFF))
-            .background(LiquidShellRefraction)
+            .then(if (HolidayColors.dark) Modifier.background(HolidayColors.Surface)
+                else Modifier.background(Color(0xF2F5FAFF)).background(LiquidShellRefraction))
             .drawBehind {
                 drawRoundRect(
-                    brush = LiquidTopCaustic,
+                    brush = LiquidTopCaustic, alpha = if (HolidayColors.dark) 0.08f else 1f,
                     topLeft = Offset(size.width * 0.035f, 1.5.dp.toPx()),
                     size = Size(size.width * 0.93f, size.height * 0.40f),
                     cornerRadius = CornerRadius(28.dp.toPx(), 28.dp.toPx())
@@ -516,10 +516,10 @@ fun GlassNav(current: Tab?, modifier: Modifier = Modifier, onSelect: (Tab) -> Un
                                 spotColor = HolidayColors.Brand.copy(alpha = 0.20f)
                             )
                             .clip(GlassLensShape)
-                            .background(LiquidDropletFill)
+                            .then(if (HolidayColors.dark) Modifier.background(HolidayColors.Mist) else Modifier.background(LiquidDropletFill))
                             .drawBehind {
                                 drawRoundRect(
-                                    brush = DropletInnerGlint,
+                                    brush = DropletInnerGlint, alpha = if (HolidayColors.dark) 0.08f else 1f,
                                     topLeft = Offset(size.width * 0.10f, 1.5.dp.toPx()),
                                     size = Size(size.width * 0.80f, size.height * 0.44f),
                                     cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx())
@@ -562,7 +562,7 @@ private fun GlassTabItem(
         label = "warnaTab"
     )
     val iconTint by animateColorAsState(
-        targetValue = if (highlighted) HolidayColors.Brand else HolidayColors.InkMuted,
+        targetValue = if (highlighted) HolidayColors.BrandText else HolidayColors.InkMuted,
         animationSpec = tween(140),
         label = "warnaIkon"
     )

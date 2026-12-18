@@ -261,7 +261,7 @@ internal fun OrderDetailScreen(vm: HolidayViewModel, nav: NavController, id: Str
             Text("Status pesanan", style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
             events.reversed().forEach { e ->
                 Row(Modifier.padding(top = Space.Sm), horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-                    Icon(Icons.Outlined.CheckCircle, null, tint = HolidayColors.Brand, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.CheckCircle, null, tint = HolidayColors.BrandText, modifier = Modifier.size(18.dp))
                     Column {
                         Text(e.message, style = MaterialTheme.typography.bodySmall, color = HolidayColors.Ink)
                         Text(clock(e.time, e.zone), style = MaterialTheme.typography.labelSmall, color = HolidayColors.InkMuted)
@@ -389,7 +389,7 @@ internal fun ReviewScreen(vm: HolidayViewModel, nav: NavController, id: String) 
                     val bmp = remember(photo) { BitmapFactory.decodeFile(photo)?.asImageBitmap() }
                     Box(Modifier.weight(1f).height(96.dp).clip(Radius.Lg)) {
                         if (bmp != null) Image(bmp, "Foto ulasan", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        Box(Modifier.align(Alignment.TopEnd).padding(Space.Xs).size(32.dp).clip(CircleShape).background(HolidayColors.Deep)
+                        Box(Modifier.align(Alignment.TopEnd).padding(Space.Xs).size(32.dp).clip(CircleShape).background(HolidayColors.DeepFill)
                             .clickable(role = Role.Button) { File(photo).delete(); photo = "" }.semantics { contentDescription = "Hapus foto" },
                             contentAlignment = Alignment.Center) {
                             Icon(Icons.Outlined.Close, null, tint = Color.White, modifier = Modifier.size(16.dp))

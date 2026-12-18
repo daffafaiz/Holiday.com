@@ -250,7 +250,7 @@ private fun HolidayViewModel.switchKind(q: Search, newKind: String): Search {
 
 // ---------- HL-06 Beranda (LazyColumn + Scoped Recomposition) ----------
 
-private val HomeHeaderBrush = Brush.verticalGradient(listOf(HolidayColors.Brand, Color(0xFF228BC6)))
+private val HomeHeaderBrush get() = Brush.verticalGradient(listOf(HolidayColors.Brand, Color(0xFF228BC6)))
 
 @Composable
 internal fun HomeScreen(vm: HolidayViewModel, nav: NavController, isActive: Boolean = true) {
@@ -482,7 +482,7 @@ private fun HeroRecommendationCarousel(
                     .fillMaxWidth()
                     .height(194.dp)
                     .clip(Radius.Xl)
-                    .background(HolidayColors.Deep)
+                    .background(HolidayColors.DeepFill)
                     .clickable(role = Role.Button, onClickLabel = "Buka rekomendasi ${slide.location}") {
                         onSlideClick(slide)
                     }
@@ -625,7 +625,7 @@ private fun PromoCarousel(owner: String?, isActive: Boolean) {
                     .clip(Radius.Xl)
                     .background(
                         Brush.horizontalGradient(
-                            listOf(HolidayColors.PromoSoft, Color(0xFFFFF5F5))
+                            listOf(HolidayColors.PromoSoft, if (HolidayColors.dark) HolidayColors.Surface else Color(0xFFFFF5F5))
                         )
                     )
                     .border(1.dp, HolidayColors.Promo.copy(alpha = 0.28f), Radius.Xl)
@@ -675,7 +675,7 @@ private fun PromoCarousel(owner: String?, isActive: Boolean) {
                     Row(
                         Modifier
                             .clip(Radius.Pill)
-                            .background(Color.White)
+                            .background(HolidayColors.Surface)
                             .border(1.dp, HolidayColors.Promo.copy(alpha = 0.35f), Radius.Pill)
                             .clickable(role = Role.Button, onClickLabel = "Salin kode ${promo.code}") {
                                 copyCode(promo.code)
@@ -685,7 +685,7 @@ private fun PromoCarousel(owner: String?, isActive: Boolean) {
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(Icons.Outlined.ContentCopy, null, tint = HolidayColors.Promo, modifier = Modifier.size(12.dp))
-                        Text("Salin", style = MaterialTheme.typography.labelSmall, color = HolidayColors.Promo)
+                        Text("Salin", style = MaterialTheme.typography.labelSmall, color = HolidayColors.PromoText)
                     }
                 }
             }
@@ -723,7 +723,7 @@ private fun PromoCarousel(owner: String?, isActive: Boolean) {
         ) {
             Text(
                 if (allSaved) "Lihat promo tersimpan (${appPromos.size})" else "Simpan semua promo",
-                color = HolidayColors.Promo
+                color = HolidayColors.PromoText
             )
         }
     }
@@ -736,7 +736,7 @@ private fun PromoCarousel(owner: String?, isActive: Boolean) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     appPromos.filter { it.code in savedCodes }.forEach { promo ->
                         TextButton(onClick = { copyCode(promo.code); showSaved = false }) {
-                            Text("Salin ${promo.code}", color = HolidayColors.Promo)
+                            Text("Salin ${promo.code}", color = HolidayColors.PromoText)
                         }
                         Text(promo.terms, style = MaterialTheme.typography.bodySmall)
                     }
@@ -753,7 +753,7 @@ private fun PromoCarousel(owner: String?, isActive: Boolean) {
             onDismissRequest = { openedPromo = null },
             confirmButton = {
                 TextButton(onClick = { copyCode(p.code); openedPromo = null }) {
-                    Text("Salin kode", color = HolidayColors.Promo)
+                    Text("Salin kode", color = HolidayColors.PromoText)
                 }
             },
             dismissButton = {
@@ -801,7 +801,7 @@ internal fun HotelTile(vm: HolidayViewModel, h: JSONObject, modifier: Modifier =
 
 @Composable
 private fun CityTile(vm: HolidayViewModel, c: JSONObject, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.reveal().pressable(onClick = onClick).height(112.dp).clip(Radius.Xl).background(HolidayColors.Deep)) {
+    Box(modifier.reveal().pressable(onClick = onClick).height(112.dp).clip(Radius.Xl).background(HolidayColors.DeepFill)) {
         Photo(vm.catalog.picture(c.getString("s")), null, Modifier.fillMaxSize())
         Box(
             Modifier
@@ -911,7 +911,7 @@ internal fun SearchFields(vm: HolidayViewModel, nav: NavController) {
                         Icon(
                             if (q.kind == "Kereta") Icons.Outlined.Train else Icons.Outlined.FlightTakeoff,
                             contentDescription = null,
-                            tint = HolidayColors.Brand,
+                            tint = HolidayColors.BrandText,
                             modifier = Modifier.size(22.dp)
                         )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -984,7 +984,7 @@ internal fun SearchFields(vm: HolidayViewModel, nav: NavController) {
                     Icon(
                         Icons.Outlined.SwapVert,
                         contentDescription = null,
-                        tint = HolidayColors.Brand,
+                        tint = HolidayColors.BrandText,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1003,7 +1003,7 @@ internal fun SearchFields(vm: HolidayViewModel, nav: NavController) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.Md)
             ) {
-                Icon(Icons.Outlined.CalendarMonth, null, tint = HolidayColors.Brand, modifier = Modifier.size(22.dp))
+                Icon(Icons.Outlined.CalendarMonth, null, tint = HolidayColors.BrandText, modifier = Modifier.size(22.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         if (q.roundTrip) "Tanggal berangkat – pulang" else "Tanggal berangkat",
@@ -1039,7 +1039,7 @@ internal fun SearchFields(vm: HolidayViewModel, nav: NavController) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.Md)
             ) {
-                Icon(Icons.Outlined.PeopleOutline, null, tint = HolidayColors.Brand, modifier = Modifier.size(22.dp))
+                Icon(Icons.Outlined.PeopleOutline, null, tint = HolidayColors.BrandText, modifier = Modifier.size(22.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         if (q.kind == "Pesawat") "Penumpang dan kelas" else "Penumpang",

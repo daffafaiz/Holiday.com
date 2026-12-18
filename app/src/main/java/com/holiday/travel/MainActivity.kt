@@ -1,6 +1,10 @@
 package com.holiday.travel
 
 import android.content.Intent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.toArgb
+import com.holiday.travel.ui.theme.HolidayColors
+import com.holiday.travel.ui.theme.appTheme
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -16,14 +20,21 @@ class MainActivity : ComponentActivity() {
     private val authCallbackUri = mutableStateOf<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.WHITE, Color.WHITE)
-        )
+        appTheme.load(getSharedPreferences("holiday_ui", MODE_PRIVATE))
         super.onCreate(savedInstanceState)
         Device.createChannel(this)
         captureAuthCallback(intent)
         setContent {
+            val colors = HolidayColors
+            LaunchedEffect(colors) {
+                val bar = colors.Background.toArgb()
+                enableEdgeToEdge(
+                    statusBarStyle = if (colors.dark) SystemBarStyle.dark(Color.TRANSPARENT)
+                        else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+                    navigationBarStyle = if (colors.dark) SystemBarStyle.dark(bar)
+                        else SystemBarStyle.light(Color.WHITE, Color.WHITE)
+                )
+            }
             HolidayTheme {
                 HolidayApp(
                     authCallback = authCallbackUri.value,

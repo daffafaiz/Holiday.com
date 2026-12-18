@@ -152,7 +152,7 @@ internal fun SplashContent() {
         loadingAlpha.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
     }
 
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(HolidayColors.Brand, HolidayColors.Brand, HolidayColors.Deep)))) {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(HolidayColors.Brand, HolidayColors.Brand, HolidayColors.DeepFill)))) {
         Canvas(Modifier.fillMaxSize()) {
             val c = center
             listOf(160.dp to .10f, 112.dp to .15f, 72.dp to .20f).forEach { (r, a) ->
