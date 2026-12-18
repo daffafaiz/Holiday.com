@@ -1,6 +1,6 @@
 # Holiday.com
 
- Untuk proyek akhir ini, kami membuat **Holiday.com**, aplikasi Android untuk memesan kamar penginapan serta tiket pesawat dan kereta. Pengguna bisa mencoba alurnya sampai mendapat voucher berbentuk e-tiket. Pembayaran di aplikasi ini masih berupa simulasi.
+Halo ges, kami Daffa, Hakeem, dan Nisrinna. Untuk proyek akhir ini, kami membuat **Holiday.com**, aplikasi Android untuk memesan kamar penginapan serta tiket pesawat dan kereta. Pengguna bisa mencoba alurnya sampai mendapat voucher berbentuk e-tiket. Pembayaran di aplikasi ini masih berupa simulasi.
 
 ## Kenalan dengan tim kami
 
