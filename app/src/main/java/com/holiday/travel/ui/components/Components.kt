@@ -81,6 +81,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -474,6 +475,7 @@ fun LabeledField(
     minLines: Int = 1,
     enabled: Boolean = true,
     helper: String? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
@@ -493,6 +495,7 @@ fun LabeledField(
             BasicTextField(
                 value = value, onValueChange = onValueChange, enabled = enabled,
                 singleLine = singleLine, minLines = minLines, interactionSource = source,
+                visualTransformation = visualTransformation,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = HolidayColors.Ink),
                 cursorBrush = SolidColor(HolidayColors.Brand),
                 keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = imeAction),

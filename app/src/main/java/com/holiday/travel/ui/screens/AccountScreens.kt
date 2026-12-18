@@ -59,7 +59,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.holiday.travel.BuildConfig
@@ -390,7 +394,31 @@ internal fun EditProfileScreen(vm: HolidayViewModel, nav: NavController) {
 
 // ---------- HL-21 Penumpang tersimpan ----------
 
-private val birthFmt = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+private val birthFmt = DateTimeFormatter.ofPattern("ddMMuuuu")
+    .withResolverStyle(java.time.format.ResolverStyle.STRICT)
+
+// Keep only digits in the editable value so backspace skips the separators.
+private val birthMask = VisualTransformation { input ->
+    val display = buildString {
+        input.text.forEachIndexed { index, digit ->
+            append(digit)
+            if (index == 1 || index == 3) append('/')
+        }
+    }
+    TransformedText(AnnotatedString(display), object : OffsetMapping {
+        override fun originalToTransformed(offset: Int) = when {
+            offset >= 4 -> offset + 2
+            offset >= 2 -> offset + 1
+            else -> offset
+        }
+
+        override fun transformedToOriginal(offset: Int) = when {
+            offset >= 6 -> offset - 2
+            offset >= 3 -> offset - 1
+            else -> offset
+        }
+    })
+}
 
 @Composable
 internal fun TravelersScreen(vm: HolidayViewModel, nav: NavController) {
@@ -409,10 +437,10 @@ internal fun TravelersScreen(vm: HolidayViewModel, nav: NavController) {
     fun reset() { editing = ""; name = ""; birth = ""; idType = "KTP"; identity = ""; errors = emptyMap() }
     Page(title = "Penumpang tersimpan", onBack = { nav.popBackStack() }, footer = {
         HolidayButton(if (editing.isEmpty()) "Tambah penumpang" else "Simpan perubahan", {
-            val date = runCatching { LocalDate.parse(birth.trim(), birthFmt) }.getOrNull()
+            val date = runCatching { LocalDate.parse(birth, birthFmt) }.getOrNull()
             errors = buildMap {
                 if (name.trim().length < 2) put("name", "Tulis nama sesuai identitas.")
-                if (date == null || date.isAfter(LocalDate.now())) put("birth", "Format tanggal DD/MM/YYYY, contoh 17/08/1995.")
+                if (date == null || date.year < 1 || date.isAfter(LocalDate.now())) put("birth", "Format tanggal DD/MM/YYYY, contoh 17/08/1995.")
                 val digits = identity.filter(Char::isLetterOrDigit)
                 if (idType == "KTP" && digits.length != 16) put("id", "Nomor KTP 16 digit.")
                 if (idType == "Paspor" && digits.length !in 6..9) put("id", "Nomor paspor 6–9 karakter.")
@@ -440,7 +468,11 @@ internal fun TravelersScreen(vm: HolidayViewModel, nav: NavController) {
         }
         SectionTitle(if (editing.isEmpty()) "Penumpang baru" else "Ubah penumpang", style = MaterialTheme.typography.titleMedium)
         LabeledField("Nama sesuai identitas", name, { name = it }, placeholder = "Nama lengkap", error = errors["name"])
-        LabeledField("Tanggal lahir", birth, { birth = it }, placeholder = "DD/MM/YYYY", keyboard = KeyboardType.Number, error = errors["birth"])
+        LabeledField("Tanggal lahir", birth, { value ->
+            birth = value.filter { it in '0'..'9' }.take(8)
+            errors = errors - "birth"
+        }, placeholder = "DD/MM/YYYY", keyboard = KeyboardType.Number, error = errors["birth"],
+            visualTransformation = birthMask)
         PillTabs(listOf("KTP", "Paspor"), idType, { idType = it })
         LabeledField("Nomor identitas", identity, { identity = it }, placeholder = "Masukkan nomor",
             keyboard = if (idType == "KTP") KeyboardType.Number else KeyboardType.Text, error = errors["id"],
