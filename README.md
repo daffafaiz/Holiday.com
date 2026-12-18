@@ -70,6 +70,13 @@ Holiday.com bisa dijalankan di Android 8.0 atau versi yang lebih baru.
 4. Lengkapi data pemesan dan ikuti simulasi pembayaran. Setelah pesanan terkonfirmasi, buka **Pesanan** untuk melihat kembali voucher.
 5. Untuk berganti akun, pilih **Akun → Keluar → Ya, keluar**, lalu masuk dengan akun lain.
 
+## Pembaruan aplikasi
+
+- **Masuk** tetap menampilkan tombol Google saat daftar penyedia login gagal dimuat.
+- **Beranda** menyediakan tombol Simpan semua promo untuk menyimpan kode di perangkat.
+- **Pembayaran** merinci tarif per malam atau perjalanan, diskon, dan total bayar.
+- **Detail Pesanan** menampilkan QRIS atau nomor virtual account dan memungkinkan pengguna melanjutkan pembayaran dengan metode yang sudah dipilih.
+
 ## Akun uji
 
 Masukkan email dan kata sandi secara manual pada tab **Masuk**.
