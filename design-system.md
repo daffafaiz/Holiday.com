@@ -9,7 +9,7 @@ Sumber yang berlaku: kode Compose di `app/src/main/java/com/holiday/travel/ui/`,
 | `ui/theme/Color.kt` | `HolidayColors`: Brand `#2C99D5`, Deep `#176FA3`, Sky `#56B4E9`, Mist `#E6F4FC`, Ink `#0F172A`, InkMuted `#52667A`, Promo `#E92E33`, PromoSoft `#FFEBEC`, Sand `#F59E0B`, SandSoft `#FEF3C7`, Success `#0F8A5F`, Warning `#D97706`, Error `#DC2626`, Background `#F8FAFC`, OutlineSoft `#D8E4EE` |
 | `ui/theme/Type.kt` | Plus Jakarta Sans variabel (400–800). Display 30, headlineLarge 28, headlineMedium 22, titleLarge 18, titleMedium 16, body 16/14/12, label 15/13/11. `MonoLarge` 22 dan `MonoSmall` 13 untuk kode |
 | `ui/theme/Shape.kt` | `Radius.Sm` 8, `Md` 16, `Lg` 20, `Xl` 24 (kartu), `Sheet` 28, `Pill`. `Space`: 4, 8, 12, 16, 20, 24, 32, tepi halaman 20 |
-| `ui/theme/Theme.kt` | `HolidayTheme`, hanya mode terang |
+| `ui/theme/Theme.kt` | `HolidayTheme`, mode terang (default) dan gelap. Pilih Akun → Pengaturan → Mode gelap → Simpan pengaturan. Pilihan tersimpan di perangkat. |
 
 ## Komponen (`ui/components/Components.kt`)
 

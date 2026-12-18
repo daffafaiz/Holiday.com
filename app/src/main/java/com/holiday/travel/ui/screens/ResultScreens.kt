@@ -169,7 +169,7 @@ internal fun ResultsScreen(vm: HolidayViewModel, nav: NavController) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Radius.Xl).background(HolidayColors.Mist.copy(alpha = .7f))
                         .clickable(role = Role.Button, onClick = nearby).padding(horizontal = Space.Md, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-                        Icon(Icons.Outlined.MyLocation, null, tint = HolidayColors.Brand, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.MyLocation, null, tint = HolidayColors.BrandText, modifier = Modifier.size(18.dp))
                         Text("Tampilkan hotel di sekitar saya", style = MaterialTheme.typography.labelMedium, color = HolidayColors.OnMist,
                             modifier = Modifier.weight(1f))
                         if (count != null) Text("$count hasil", style = MaterialTheme.typography.bodySmall, color = HolidayColors.Deep)
@@ -303,7 +303,7 @@ private fun TicketResultCard(vm: HolidayViewModel, item: ResultItem, onClick: ()
                         .width(82.dp)
                         .height(50.dp)
                         .clip(Radius.Md)
-                        .background(Color.White)
+                        .background(HolidayColors.Surface)
                         .border(1.dp, HolidayColors.OutlineSoft.copy(alpha = 0.75f), Radius.Md)
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center
@@ -359,7 +359,7 @@ private fun TicketResultCard(vm: HolidayViewModel, item: ResultItem, onClick: ()
                             color = HolidayColors.InkMuted
                         )
                     }
-                    Text("Total ${money(o.subtotal)}", style = MaterialTheme.typography.labelLarge, color = HolidayColors.Brand)
+                    Text("Total ${money(o.subtotal)}", style = MaterialTheme.typography.labelLarge, color = HolidayColors.BrandText)
                 }
             } else {
                 Row(
@@ -484,7 +484,7 @@ internal fun CalendarScreen(vm: HolidayViewModel, nav: NavController) {
                     Text(if (base.hotel) "Check-in" else "Berangkat", style = MaterialTheme.typography.labelSmall, color = HolidayColors.InkMuted)
                     Text(start.format(dayFmt), style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
                     if (!base.hotel && departUnit != null) {
-                        Text("${money(departUnit)}/org", style = MaterialTheme.typography.labelSmall, color = HolidayColors.Brand)
+                        Text("${money(departUnit)}/org", style = MaterialTheme.typography.labelSmall, color = HolidayColors.BrandText)
                     }
                 }
                 if (range) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -492,10 +492,10 @@ internal fun CalendarScreen(vm: HolidayViewModel, nav: NavController) {
                     Text(
                         end?.format(dayFmt) ?: "Pilih tanggal",
                         style = MaterialTheme.typography.titleMedium,
-                        color = if (end == null) HolidayColors.Brand else HolidayColors.Ink
+                        color = if (end == null) HolidayColors.BrandText else HolidayColors.Ink
                     )
                     if (!base.hotel && end != null && returnUnit != null) {
-                        Text("${money(returnUnit)}/org", style = MaterialTheme.typography.labelSmall, color = HolidayColors.Brand)
+                        Text("${money(returnUnit)}/org", style = MaterialTheme.typography.labelSmall, color = HolidayColors.BrandText)
                     }
                 }
             }

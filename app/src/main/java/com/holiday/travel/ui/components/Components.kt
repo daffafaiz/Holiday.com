@@ -131,7 +131,7 @@ fun BrandMark(
         horizontalArrangement = Arrangement.spacedBy(Space.Sm)
     ) {
         Box(Modifier.size(if (large) 32.dp else 24.dp).clip(Radius.Sm)
-            .background(if (inverse) HolidayColors.Deep else HolidayColors.Brand), contentAlignment = Alignment.Center) {
+            .background(if (inverse) HolidayColors.DeepFill else HolidayColors.Brand), contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.Flight, null, tint = Color.White,
                 modifier = Modifier.size(if (large) 18.dp else 14.dp).offset(x = 1.dp).rotate(45f))
         }
@@ -154,7 +154,7 @@ fun BrandMark(
 fun CircleIconButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, inverse: Boolean = false) {
     Box(
         modifier.size(48.dp).clip(CircleShape)
-            .background(if (inverse) HolidayColors.Deep else HolidayColors.Surface)
+            .background(if (inverse) HolidayColors.DeepFill else HolidayColors.Surface)
             .border(1.dp, if (inverse) Color.White.copy(alpha = .2f) else HolidayColors.OutlineSoft, CircleShape)
             .pressable(onClickLabel = label, onClick = onClick)
             .semantics { contentDescription = label },
@@ -309,7 +309,7 @@ fun HolidayButton(
         ButtonKind.Secondary -> Triple(HolidayColors.Surface, HolidayColors.Deep, HolidayColors.Brand)
         ButtonKind.Promo -> Triple(HolidayColors.Promo, HolidayColors.OnPromo, null)
         ButtonKind.Warm -> Triple(HolidayColors.Promo, HolidayColors.OnPromo, null)
-        ButtonKind.Danger -> Triple(HolidayColors.Error, Color.White, null)
+        ButtonKind.Danger -> Triple(HolidayColors.Error, HolidayColors.OnError, null)
         ButtonKind.DangerOutline -> Triple(HolidayColors.Surface, HolidayColors.Error, HolidayColors.Error)
     }
     val active = enabled && !busy
@@ -333,7 +333,7 @@ fun HolidayButton(
 
 @Composable
 fun TextLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.labelLarge) {
-    Text(text, style = style, color = HolidayColors.Brand,
+    Text(text, style = style, color = HolidayColors.BrandText,
         modifier = modifier.clip(Radius.Sm).clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 44.dp).padding(vertical = 12.dp))
 }
@@ -431,7 +431,7 @@ fun ProfileAvatar(
         }.value
     }
     val borderColor = if (inverse) Color.White.copy(alpha = 0.65f) else HolidayColors.Brand.copy(alpha = 0.30f)
-    val bgColor = if (inverse) HolidayColors.Deep else HolidayColors.Mist
+    val bgColor = if (inverse) HolidayColors.DeepFill else HolidayColors.Mist
     val textColor = if (inverse) Color.White else HolidayColors.Deep
 
     Box(
@@ -605,7 +605,7 @@ fun StepPills(current: Int) {
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.size(8.dp).clip(CircleShape)
-                    .then(if (on || done) Modifier.background(if (on) Color.White else HolidayColors.Brand)
+                    .then(if (on || done) Modifier.background(if (on) HolidayColors.Surface else HolidayColors.Brand)
                     else Modifier.border(1.dp, HolidayColors.Deep, CircleShape)))
                 Spacer(Modifier.width(6.dp))
                 Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) Color.White else HolidayColors.Deep)

@@ -188,7 +188,7 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
                 val photo = photos[idx]
                 Photo(photo.image, "${photo.title} · ${h.displayName}", Modifier.fillMaxSize())
             }
-            Box(Modifier.align(Alignment.TopEnd).padding(Space.Md).size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .95f))
+            Box(Modifier.align(Alignment.TopEnd).padding(Space.Md).size(48.dp).clip(CircleShape).background(HolidayColors.Surface.copy(alpha = .95f))
                 .clickable(role = Role.Button, onClickLabel = if (saved) "Hapus dari tersimpan" else "Simpan hotel") {
                     notice(if (vm.toggleSaved(id)) "Disimpan ke Tersimpan" else "Dihapus dari Tersimpan")
                 }.semantics { contentDescription = if (saved) "Tersimpan" else "Simpan" }, contentAlignment = Alignment.Center) {
@@ -197,7 +197,7 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
             }
             Text("${photos[pagerState.currentPage].title}  ·  ${pagerState.currentPage + 1}/${photos.size}", style = MaterialTheme.typography.labelSmall, color = Color.White,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(Space.Md).clip(Radius.Pill)
-                    .background(HolidayColors.Deep.copy(alpha = .85f)).padding(horizontal = Space.Md, vertical = Space.Xs))
+                    .background(HolidayColors.DeepFill.copy(alpha = .85f)).padding(horizontal = Space.Md, vertical = Space.Xs))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
             photos.forEachIndexed { i, res ->
@@ -235,7 +235,7 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
                         Column(Modifier.weight(1f).clip(Radius.Lg).background(HolidayColors.SurfaceLow)
                             .then(action).padding(Space.Sm),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
-                            Icon(amenityIcons[a] ?: Icons.Outlined.Check, null, tint = HolidayColors.Brand, modifier = Modifier.size(20.dp))
+                            Icon(amenityIcons[a] ?: Icons.Outlined.Check, null, tint = HolidayColors.BrandText, modifier = Modifier.size(20.dp))
                             val shortFacility = when (a) {
                                 "kolam" -> "Kolam"
                                 "gym" -> "Gym"
@@ -251,7 +251,7 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
             Row(Modifier.padding(top = Space.Sm).fillMaxWidth().clip(Radius.Lg).background(HolidayColors.Mist.copy(alpha = .5f))
                 .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-                Icon(Icons.Outlined.LocationOn, null, tint = HolidayColors.Brand, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.LocationOn, null, tint = HolidayColors.BrandText, modifier = Modifier.size(18.dp))
                 Text("${h.getString("area")}, ${vm.catalog.city(h.getString("k")).displayName}", style = MaterialTheme.typography.bodySmall, color = HolidayColors.Ink)
             }
             Text("Check-in mulai 14.00 · Check-out sebelum 12.00", style = MaterialTheme.typography.bodySmall,
@@ -376,7 +376,7 @@ internal fun BookerScreen(vm: HolidayViewModel, nav: NavController) {
                                 .width(84.dp)
                                 .height(54.dp)
                                 .clip(Radius.Md)
-                                .background(Color.White)
+                                .background(HolidayColors.Surface)
                                 .border(1.dp, HolidayColors.OutlineSoft.copy(alpha = 0.8f), Radius.Md)
                                 .padding(6.dp),
                             contentAlignment = Alignment.Center
@@ -591,7 +591,7 @@ private fun PriceLine(label: String, value: String, total: Boolean = false) {
     val style = if (total) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
         Text(label, Modifier.weight(1f), style = style, color = HolidayColors.Ink)
-        Text(value, style = style, color = if (total) HolidayColors.Brand else HolidayColors.Ink)
+        Text(value, style = style, color = if (total) HolidayColors.BrandText else HolidayColors.Ink)
     }
 }
 
@@ -624,9 +624,9 @@ internal fun InstructionScreen(vm: HolidayViewModel, nav: NavController, id: Str
         if (o.method != "Tunai") Row(Modifier.fillMaxWidth().clip(Radius.Xl).background(HolidayColors.Mist.copy(alpha = .7f))
             .padding(horizontal = Space.Lg, vertical = Space.Md), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-            Icon(Icons.Outlined.Schedule, null, tint = HolidayColors.Brand, modifier = Modifier.size(20.dp))
+            Icon(Icons.Outlined.Schedule, null, tint = HolidayColors.BrandText, modifier = Modifier.size(20.dp))
             Text("Batas waktu bayar", style = MaterialTheme.typography.labelMedium, color = HolidayColors.OnMist, modifier = Modifier.weight(1f))
-            Text(mmss(left), style = MaterialTheme.typography.titleMedium, color = HolidayColors.Brand)
+            Text(mmss(left), style = MaterialTheme.typography.titleMedium, color = HolidayColors.BrandText)
         }
         HolidayCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -683,8 +683,8 @@ internal fun PaymentCode(o: LocalOrder) {
                             notice("Nomor VA disalin")
                         }.padding(horizontal = 14.dp, vertical = Space.Sm), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Outlined.ContentCopy, null, tint = HolidayColors.Brand, modifier = Modifier.size(16.dp))
-                        Text("Salin", style = MaterialTheme.typography.labelSmall, color = HolidayColors.Brand)
+                        Icon(Icons.Outlined.ContentCopy, null, tint = HolidayColors.BrandText, modifier = Modifier.size(16.dp))
+                        Text("Salin", style = MaterialTheme.typography.labelSmall, color = HolidayColors.BrandText)
                     }
                 }
             }
@@ -705,7 +705,7 @@ private fun Steps(title: String, lines: List<String>) {
 private fun Notice(icon: ImageVector, text: String) {
     Row(Modifier.fillMaxWidth().clip(Radius.Xl).background(HolidayColors.Mist.copy(alpha = .7f)).padding(horizontal = Space.Lg, vertical = Space.Md),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
-        Icon(icon, null, tint = HolidayColors.Brand, modifier = Modifier.size(20.dp))
+        Icon(icon, null, tint = HolidayColors.BrandText, modifier = Modifier.size(20.dp))
         Text(text, style = MaterialTheme.typography.bodySmall, color = HolidayColors.OnMist)
     }
 }
