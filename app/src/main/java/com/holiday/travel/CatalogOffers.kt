@@ -11,7 +11,7 @@ internal val JSONObject.code: String get() = getString("id")
 internal val JSONObject.displayName: String get() = getString("n")
 internal val facilities = linkedMapOf(
     "wifi" to "Wi-Fi", "kolam" to "Kolam renang", "sarapan" to "Sarapan",
-    "parkir" to "Parkir", "gym" to "Pusat kebugaran", "ac" to "AC"
+    "parkir" to "Parkir", "gym" to "Pusat kebugaran", "ac" to "AC", "kulkas" to "Kulkas"
 )
 internal val JSONObject.amenities: List<String> get() {
     val values = getJSONArray("f")

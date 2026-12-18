@@ -32,7 +32,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import android.widget.Toast
 import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.Kitchen
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -135,7 +137,8 @@ import kotlin.coroutines.cancellation.CancellationException
 
 private val amenityIcons: Map<String, ImageVector> = mapOf(
     "wifi" to Icons.Outlined.Wifi, "kolam" to Icons.Outlined.Pool, "sarapan" to Icons.Outlined.Restaurant,
-    "parkir" to Icons.Outlined.LocalParking, "gym" to Icons.Outlined.FitnessCenter, "ac" to Icons.Outlined.AcUnit
+    "parkir" to Icons.Outlined.LocalParking, "gym" to Icons.Outlined.FitnessCenter, "ac" to Icons.Outlined.AcUnit,
+    "kulkas" to Icons.Outlined.Kitchen
 )
 
 internal fun scoreWord(s: Double) = when { s >= 9 -> "Luar biasa"; s >= 8.5 -> "Sangat baik"; s >= 8 -> "Baik"; else -> "Cukup" }
@@ -226,7 +229,13 @@ internal fun DetailScreen(vm: HolidayViewModel, nav: NavController, id: String) 
             h.amenities.chunked(4).forEach { row ->
                 Row(Modifier.padding(top = Space.Sm), horizontalArrangement = Arrangement.spacedBy(Space.Sm)) {
                     row.forEach { a ->
-                        Column(Modifier.weight(1f).clip(Radius.Lg).background(HolidayColors.SurfaceLow).padding(Space.Sm),
+                        val action = if (a == "kulkas") {
+                            Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                Toast.makeText(context, "Kulkas tersedia di kamar.", Toast.LENGTH_SHORT).show()
+                            }
+                        } else Modifier
+                        Column(Modifier.weight(1f).clip(Radius.Lg).background(HolidayColors.SurfaceLow)
+                            .then(action).padding(Space.Sm),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
                             Icon(amenityIcons[a] ?: Icons.Outlined.Check, null, tint = HolidayColors.Brand, modifier = Modifier.size(20.dp))
                             val shortFacility = when (a) {
