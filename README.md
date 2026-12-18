@@ -8,7 +8,7 @@ Halo ges, kami Daffa, Hakeem, dan Nisrinna. Untuk proyek akhir ini, kami membuat
 | --- | --- | --- |
 | Daffa Syafiq Faiz | 24091006 | Riset dan pengembangan (R&D), perencanaan proyek, serta pemrograman aplikasi Android |
 | Hakeem Al-Faiz | 24091007 | Penyusunan proposal, desain antarmuka dan pengalaman pengguna (UI/UX) |
-| Nisrinna Ramadhani | 24091011 | Pembuatan kerangka layar (*wireframe*) dan pengujian aplikasi bersama Daffa untuk memeriksa kualitasnya (QC) |
+| Nisrinna Ramadhani | 24091011 | Pembuatan kerangka layar (*Wireframe*) dan pengujian aplikasi bersama Daffa untuk memeriksa kualitasnya (QC) |
 
 [Coba aplikasinya](#cara-mencoba-holidaycom) · [Lihat hasilnya](#hasil-aplikasi-android) · [Buka PRD dan ERD](PRD_ERD_Holiday.com.md)
 
