@@ -17,7 +17,7 @@ Dokumen ini menjelaskan aplikasi yang sudah jadi. Rancangan untuk rilis komersia
 | Platform | Android native, minimum Android 8.0 (API 26), target API 35. Kotlin, Jetpack Compose, Material 3, Navigation Compose |
 | Akun | Supabase Auth: email dan kata sandi, kode OTP email, serta Google (OAuth PKCE). Data profil di tabel `public.profiles` |
 | Data di HP | SQLite untuk pesanan, stok, pembayaran, ulasan, dan penumpang. SharedPreferences untuk sesi terenkripsi, pengaturan, riwayat cari, dan hotel tersimpan |
-| Batas data server | Supabase hanya menyimpan akun. Pesanan, penumpang, ulasan, dan foto unggahan tetap di HP |
+| Batas data server | Supabase menyimpan akun dan log pemesanan. Pesanan lengkap, penumpang, ulasan, dan foto unggahan tetap di HP |
 | Katalog | `catalog.json` di dalam aplikasi: 7 kota, 13 hotel, 3 tipe kamar, 9 jadwal pesawat, 6 jadwal kereta |
 | Produk | Hotel, pesawat, kereta |
 | Bahasa dan mata uang | Bahasa Indonesia, Rupiah |
@@ -186,7 +186,7 @@ Standar minimal mata kuliah: minimal 3 layar, minimal 1 sumber data (lokal atau 
 | Data di HP | Pesanan, stok, pembayaran, refund, ulasan, penumpang, tiket bantuan, promo | Pesanan tidak tersinkron antar-HP |
 | Server | Supabase Auth, `profiles`, trigger profil, `delete_own_account`, Row Level Security | Katalog dan pesanan di server |
 | Perangkat | Notifikasi lokal, kamera, galeri, lokasi | Pengingat batas bayar saat aplikasi tertutup |
-| Pengujian | 13 tes instrumentasi lulus. Gulir dan hapus akun dicoba di HP fisik | Uji ganti akun Google di HP fisik |
+| Pengujian | 18 tes instrumentasi lulus. Gulir dan hapus akun dicoba di HP fisik | Uji ganti akun Google di HP fisik |
 
 ---
 
@@ -244,9 +244,9 @@ Status: **Selesai** ada di versi 0.2.6, **Sebagian** berjalan dengan batasan yan
 | PB-2 | Data pemesan dan penumpang | Terisi dari profil, ditambah pilihan penumpang tersimpan | Selesai |
 | PB-3 | Batas waktu bayar | 15 menit dengan hitung mundur. Setelah habis, stok dilepas | Selesai |
 | PB-4 | Metode bayar | QRIS, tunai (khusus hotel), kartu debit, e-wallet, transfer bank. Semuanya simulasi dan diberi label mode demo | Selesai |
-| PB-5 | Promo | `LIBURAN10`, `HEMAT50`, `TERBANG15`, `WEEKEND75`. Satu kode per pesanan. Masa berlaku, kuota, dan transaksi minimum diperiksa di database HP | Selesai |
+| PB-5 | Promo | `LIBURAN10`, `HEMAT50`, `TERBANG15`, `WEEKEND75`. Satu kode per pesanan. Setiap kode bisa dipakai 3 kali per akun. Sisa pemakaian tampil di Beranda. Masa berlaku, sisa pemakaian, dan transaksi minimum diperiksa di database HP | Selesai |
 | PB-6 | Voucher dan e-tiket | Kode QR, simpan PDF, bagikan. Terbuka tanpa internet | Selesai |
-| PB-7 | Hotel dan tiket dalam satu pembayaran | Satu pesanan berisi beberapa produk | Rencana |
+| PB-7 | Paket liburan | Pesawat pergi, hotel, dan kereta pulang dalam satu pesanan dan satu pembayaran. Berangkat dari Jakarta ke Yogyakarta, Surabaya, atau Bandung. Harga paket adalah jumlah ketiga bagian | Selesai |
 
 | Kode promo | Potongan | Transaksi minimum |
 |---|---|---|
@@ -266,6 +266,7 @@ Status: **Selesai** ada di versi 0.2.6, **Sebagian** berjalan dengan batasan yan
 | PS-5 | Notifikasi | Voucher terbit dan pengingat perjalanan H-1 atau hari H, diperiksa saat aplikasi dibuka. Riwayat kejadian tampil di halaman Notifikasi | Selesai |
 | PS-6 | Bantuan | FAQ yang bisa dicari dan tiket bantuan yang terhubung ke pesanan, disimpan di HP | Selesai |
 | PS-7 | Ubah jadwal | Mengganti tanggal tanpa membatalkan | Rencana |
+| PS-8 | Log pemesanan | Menu Akun. Mencatat pesan, bayar, batal, dan kedaluwarsa. Disimpan di HP, lalu disalin ke Supabase saat terhubung | Selesai |
 
 ---
 
@@ -627,12 +628,15 @@ flowchart TD
 | AB-12 | Peran admin hanya dibaca dari data yang diatur server. Pengguna tidak bisa mengubah perannya sendiri |
 | AB-13 | Tunai hanya untuk hotel. Pesanan langsung terkonfirmasi dan dibayar di resepsionis |
 | AB-14 | Satu pesanan hanya memakai satu kode promo |
+| AB-15 | Satu kode promo berlaku paling banyak 3 kali per akun di satu HP. Pesanan yang batal atau kedaluwarsa mengembalikan jatahnya |
+| AB-16 | Paket menahan stok pesawat, hotel, dan kereta dalam satu transaksi. Jika satu bagian habis, paket tidak jadi dibuat |
+| AB-17 | Log pemesanan di Supabase hanya bisa ditambah dan dibaca pemiliknya, tidak bisa diubah |
 
 ---
 
 ## 11. ERD
 
-Data tersebar di tiga tempat: Supabase untuk akun, dua database SQLite untuk data di HP, dan SharedPreferences untuk data kecil. Cara membaca ujung garis: dua garis berarti tepat satu, lingkaran dan garis berarti nol atau satu, lingkaran dan cabang tiga berarti nol atau banyak, garis dan cabang tiga berarti satu atau banyak.
+Data tersebar di tiga tempat: Supabase untuk akun dan log pemesanan, dua database SQLite untuk data di HP, dan SharedPreferences untuk data kecil. Cara membaca ujung garis: dua garis berarti tepat satu, lingkaran dan garis berarti nol atau satu, lingkaran dan cabang tiga berarti nol atau banyak, garis dan cabang tiga berarti satu atau banyak.
 
 ### 11.1 Gambaran besar
 
@@ -652,13 +656,15 @@ erDiagram
   ORDERS ||--|{ STATUS_HISTORY : riwayat
   ORDERS ||--o| REVIEWS : diulas
   PROMOS |o--o{ ORDERS : potongan
+  AUTH_USERS ||--o{ BOOKING_LOGS : "Supabase"
+  STATUS_HISTORY ||--o| BOOKING_LOGS : "disalin ke Supabase"
 ```
 
 `ORDERS.owner` berisi id pengguna Supabase. Karena `accounts.db` dan `reservations.db` adalah dua berkas terpisah, hubungan ini dijaga oleh kode aplikasi, bukan *foreign key*. Hubungan `ORDERS.promo` ke `PROMOS.code` juga diperiksa oleh kode.
 
 ### 11.2 Supabase: akun
 
-`AUTH_USERS`, `AUTH_IDENTITIES`, dan `AUTH_SESSIONS` adalah tabel bawaan Supabase Auth. Aplikasi hanya menulis ke `public.profiles`. Trigger `on_auth_user_created` membuat profil untuk setiap akun baru. Menghapus akun ikut menghapus profil, identitas, dan sesinya.
+`AUTH_USERS`, `AUTH_IDENTITIES`, dan `AUTH_SESSIONS` adalah tabel bawaan Supabase Auth. Aplikasi hanya menulis ke `public.profiles` dan `public.booking_logs`. Trigger `on_auth_user_created` membuat profil untuk setiap akun baru. Menghapus akun ikut menghapus profil, log pemesanan, identitas, dan sesinya.
 
 ```mermaid
 erDiagram
@@ -870,7 +876,17 @@ Tes `oneRoomCanOnlyBeReservedOnceUnderContention` memastikan satu kamar terakhir
 | `private.handle_new_user()` | Fungsi trigger di skema yang tidak terbuka untuk API |
 | `public.delete_own_account()` | Menghapus akun milik pemanggil saja. Tidak bisa dipanggil tanpa login |
 
-Skripnya ada di `supabase/setup/oauth_profiles.sql` dan `supabase/setup/delete_account.sql`.
+Tabel `public.booking_logs`:
+
+| Kolom | Tipe | Isi |
+|---|---|---|
+| `order_id`, `seq` | uuid, bigint | Kunci utama gabungan, dari `status_history` di HP |
+| `user_id` | uuid | Pemilik, merujuk ke `auth.users` dengan `ON DELETE CASCADE` |
+| `code`, `title`, `message` | text | Kode pesanan, judul, dan kejadiannya |
+| `total` | bigint | Total pesanan dalam rupiah |
+| `zone`, `logged_at` | text, timestamptz | Zona lokasi dan waktu kejadian |
+
+Skripnya ada di `supabase/setup/oauth_profiles.sql`, `supabase/setup/delete_account.sql`, dan `supabase/setup/booking_logs.sql`.
 
 ---
 
@@ -989,7 +1005,7 @@ Tiga belas tes instrumentasi, semuanya lulus pada 15 Desember 2026.
 
 | Kelompok | Yang diuji |
 |---|---|
-| `BookingStoreTest` (8 tes) | Rebutan kamar terakhir, pembatalan transaksi, pembayaran dan refund ganda, zona waktu batal gratis, batas 15 menit, pemisahan data pemilik, aturan ulasan, stok tiket pulang-pergi |
+| `BookingStoreTest` (11 tes) | Rebutan kamar terakhir, pembatalan transaksi, pembayaran dan refund ganda, zona waktu batal gratis, batas 15 menit, pemisahan data pemilik, aturan ulasan, stok tiket pulang-pergi, batas pemakaian promo, stok paket, pembaruan database lama |
 | `HolidayRegressionTest` (5 tes) | Keluar dan tombol kembali, pergantian tiga akun uji, hapus akun, galeri foto, URL OAuth |
 
 ### 14.3 Uji keadaan gagal (P15)
@@ -1015,7 +1031,7 @@ Tiga belas tes instrumentasi, semuanya lulus pada 15 Desember 2026.
 |---|---|---|
 | P13 | Proposal | Cakupan, wireframe, dan rancangan data disusun |
 | P14 | Pengembangan | Semua layar, pemesanan, voucher, notifikasi, dan akun Supabase selesai |
-| P15 | Pengujian | 13 tes otomatis lulus. Login, hapus akun, dan gulir diuji di HP fisik |
+| P15 | Pengujian | 18 tes otomatis lulus. Login, hapus akun, dan gulir diuji di HP fisik |
 | P16 | Demo | Demo ±3 menit: masuk dengan Google, cari dan pesan hotel, voucher tanpa internet, satu keadaan gagal |
 
 ---

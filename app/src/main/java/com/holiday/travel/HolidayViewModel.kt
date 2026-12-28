@@ -626,11 +626,20 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         return added
     }
 
+    // ---------- Paket ----------
+    /** Paket untuk tanggal dan jumlah orang ini beserta sisa stoknya. Kosong bila pesawat hari ini sudah berangkat. */
+    suspend fun loadTripPackages(start: LocalDate, end: LocalDate, people: Int): List<TripPackage> = withContext(Dispatchers.IO) {
+        catalog.tripPackages(start, end, people).filter {
+            LocalDateTime.of(start, LocalTime.parse(it.flight.getString("j").replace('.', ':')))
+                .isAfter(LocalDateTime.now(ZoneId.of("Asia/Jakarta")))
+        }.map { it.copy(rate = it.rate.copy(left = bookings.available(it.rate.offer))) }
+    }
+
     // ---------- Pemesanan ----------
     fun startBooking(query: Search, product: JSONObject, rate: Rate) { draft = Draft(query, product, rate) }
 
     /** Harga terkini untuk pilihan di draft. Berbeda dari draft berarti harga berubah. */
-    fun freshPrice(d: Draft): Long =
+    fun freshPrice(d: Draft): Long = if (d.rate.offer.parts.isNotEmpty()) d.rate.offer.unitPrice else
         d.rate.room?.let { d.query.roomOffer(d.product, it).unitPrice } ?: d.query.ticketOffer(d.product).unitPrice
 
     fun acceptFreshPrice() {
@@ -643,7 +652,7 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
         val d = requireNotNull(draft) { "Pilihan pesanan hilang. Pilih kamar atau tiket lagi." }
         bookings.hold(requireNotNull(owner), d.request, d.rate.offer, contact.trim(), email.trim(), phone.trim(),
             travelers.map { it.trim() }, "", "")
-    }.also { touch() }
+    }.also { orderChanged() }
 
     fun order(id: String): LocalOrder? = owner?.let { bookings.get(it, id) }
 
@@ -661,9 +670,12 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
 
     fun travelersOf(id: String) = owner?.let { bookings.names(it, id) } ?: emptyList()
 
-    fun promoPreview(code: String, subtotal: Long): Result<Long> = runCatching {
-        bookings.previewPromo(code.trim().uppercase(), subtotal)
+    fun promoPreview(id: String, code: String, subtotal: Long): Result<Long> = runCatching {
+        bookings.previewPromo(requireNotNull(owner), id, code.trim().uppercase(), subtotal)
     }
+
+    /** Sisa pemakaian per kode. Tamu yang belum masuk melihat jatah penuh. */
+    fun promoLeft(): Map<String, Int> = bookings.promoLeft(owner.orEmpty())
 
     fun setPayment(id: String, method: String, promo: String): Result<LocalOrder> =
         runCatching { bookings.setPayment(requireNotNull(owner), id, method, promo) }.also { touch() }
@@ -671,7 +683,7 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
     fun pay(id: String): Boolean {
         val ok = bookings.pay(requireNotNull(owner), id)
         if (ok) {
-            touch()
+            orderChanged()
             announce(id, "Voucher sudah terbit")
         }
         return ok
@@ -680,7 +692,7 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
     fun payAtHotel(id: String): Boolean {
         val ok = bookings.payAtHotel(requireNotNull(owner), id)
         if (ok) {
-            touch()
+            orderChanged()
             announce(id, "Pesanan tunai diajukan")
         }
         return ok
@@ -708,12 +720,34 @@ internal class HolidayViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancel(id: String): Boolean {
         val o = order(id) ?: return false
-        return bookings.cancel(requireNotNull(owner), id, o.fee(System.currentTimeMillis())).also { touch() }
+        return bookings.cancel(requireNotNull(owner), id, o.fee(System.currentTimeMillis())).also { orderChanged() }
     }
 
     fun refund(id: String) = owner?.let { bookings.refund(it, id) }
 
     fun events(id: String? = null): List<LocalEvent> = owner?.let { bookings.events(it, id) } ?: emptyList()
+
+    private fun orderChanged() {
+        touch()
+        viewModelScope.launch { pushLog() }
+    }
+
+    /** Salin log HP ke Supabase. Yang gagal terkirim ikut lagi pada pesanan berikutnya atau saat log dibuka. */
+    private suspend fun pushLog(): String? {
+        val me = owner ?: return null
+        val jwt = validAccessToken() ?: return null
+        // Akun bisa berganti selama token disegarkan; log tidak boleh masuk ke akun lain.
+        if (supabaseSession?.user?.id != me) return null
+        val events = withContext(Dispatchers.IO) { bookings.events(me) }
+        if (events.isNotEmpty() && SupabaseClient.pushBookingLogs(jwt, events).isFailure) return null
+        return jwt
+    }
+
+    /** Log dari akun (true) atau, bila server tidak terjangkau, dari HP ini saja (false). */
+    suspend fun bookingLog(): Pair<List<LocalEvent>, Boolean> {
+        val cloud = pushLog()?.let { SupabaseClient.fetchBookingLogs(it).getOrNull() }
+        return if (cloud != null) cloud to true else withContext(Dispatchers.IO) { events() } to false
+    }
 
     fun reviewed(id: String) = owner?.let { me -> bookings.reviews(me).any { it.orderId == id } } ?: false
 

@@ -417,6 +417,30 @@ private fun PhotoSource(icon: androidx.compose.ui.graphics.vector.ImageVector, l
     }
 }
 
+// ---------- Log pemesanan ----------
+
+@Composable
+internal fun BookingLogScreen(vm: HolidayViewModel, nav: NavController) {
+    val log by produceState<Pair<List<com.holiday.travel.LocalEvent>, Boolean>?>(null, vm.owner, vm.revision) { value = vm.bookingLog() }
+    LazyPage(title = "Log pemesanan", onBack = { nav.popBackStack() }) {
+        val (events, online) = log ?: run {
+            item(key = "loading") { SkeletonList(animate = !vm.motionReduced) }
+            return@LazyPage
+        }
+        item(key = "source") {
+            Text(if (online) "Tersimpan di akunmu, tetap ada saat ganti HP." else "Belum tersambung ke server. Menampilkan log di HP ini.",
+                style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
+        }
+        if (events.isEmpty()) item(key = "empty") {
+            Text("Belum ada log. Setiap pesan, bayar, dan batal akan tercatat di sini.",
+                style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted)
+        }
+        items(events, key = { "${it.orderId}-${it.seq}" }) { e ->
+            InfoCard(e.message, "${clock(e.time, e.zone)} · ${e.code} · ${money(e.total)}\n${e.title}")
+        }
+    }
+}
+
 // ---------- HL-18 Notifikasi ----------
 
 @Composable

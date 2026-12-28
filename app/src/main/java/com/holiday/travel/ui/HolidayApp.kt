@@ -83,6 +83,8 @@ import com.holiday.travel.ui.screens.SuccessScreen
 import com.holiday.travel.ui.screens.TimeoutScreen
 import com.holiday.travel.ui.screens.TravelersScreen
 import com.holiday.travel.ui.screens.VoucherScreen
+import com.holiday.travel.ui.screens.BookingLogScreen
+import com.holiday.travel.ui.screens.PackagesScreen
 import com.holiday.travel.ui.screens.afterSignIn
 import com.holiday.travel.ui.screens.openTab
 import com.holiday.travel.ui.theme.HolidayColors
@@ -164,6 +166,7 @@ internal fun HolidayApp(
                         composable(Tab.Home.route) { MainTabsScreen(vm, nav) }
                         composable(Route.Results) { ResultsScreen(vm, nav) }
                         composable(Route.Calendar) { CalendarScreen(vm, nav) }
+                        composable(Route.Packages) { PackagesScreen(vm, nav) }
                         composable(Route.Map) { MapScreen(vm, nav) }
                         composable("hotel/{id}", deepLinks = listOf(navDeepLink { uriPattern = "holiday://hotel/{id}" })) {
                             DetailScreen(vm, nav, it.arguments?.getString("id").orEmpty())
@@ -215,6 +218,9 @@ internal fun HolidayApp(
                         }
                         composable("ulasan-saya") {
                             RequireAuth(vm, nav, "ulasan-saya") { MyReviewsScreen(vm, nav) }
+                        }
+                        composable(Route.BookingLog) {
+                            RequireAuth(vm, nav, Route.BookingLog) { BookingLogScreen(vm, nav) }
                         }
                         composable(Route.Notifications) {
                             RequireAuth(vm, nav, Route.Notifications) { NotificationsScreen(vm, nav) }

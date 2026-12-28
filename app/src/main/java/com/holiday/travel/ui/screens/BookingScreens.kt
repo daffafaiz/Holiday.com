@@ -94,6 +94,7 @@ import com.holiday.travel.code
 import com.holiday.travel.dateRange
 import com.holiday.travel.displayName
 import com.holiday.travel.facilities
+import com.holiday.travel.isHotel
 import com.holiday.travel.money
 import com.holiday.travel.roomNightPrice
 import androidx.compose.material3.HorizontalDivider
@@ -368,7 +369,7 @@ internal fun BookerScreen(vm: HolidayViewModel, nav: NavController) {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.Md), verticalAlignment = Alignment.CenterVertically) {
                 val scene = d.product.optString("s")
                 if (scene.isNotEmpty()) {
-                    if (o.isHotel) {
+                    if (d.product.isHotel) {
                         Photo(vm.catalog.cover(d.product), o.title, Modifier.size(80.dp).clip(Radius.Md))
                     } else {
                         Box(
@@ -388,7 +389,7 @@ internal fun BookerScreen(vm: HolidayViewModel, nav: NavController) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(o.title, style = MaterialTheme.typography.titleMedium, color = HolidayColors.Ink)
                     Text(o.detail, style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
-                    Text(if (o.isHotel || o.returnTrip) dateRange(o.start, o.end) else dateRange(o.start, o.start),
+                    Text(if (o.isHotel || o.returnTrip || o.parts.isNotEmpty()) dateRange(o.start, o.end) else dateRange(o.start, o.start),
                         style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
                 }
             }
@@ -513,7 +514,7 @@ internal fun PaymentScreen(vm: HolidayViewModel, nav: NavController, id: String)
                     placeholder = "Masukkan kode", error = promoError)
                 HolidayButton(if (applied.isNotEmpty() && applied == promo) "Hapus" else "Terapkan", {
                     if (applied.isNotEmpty() && applied == promo) { applied = ""; promo = ""; discount = 0 }
-                    else vm.promoPreview(promo, o.subtotal).onSuccess { discount = it; applied = promo.trim().uppercase(); notice("Potongan ${money(it)} diterapkan") }
+                    else vm.promoPreview(id, promo, o.subtotal).onSuccess { discount = it; applied = promo.trim().uppercase(); notice("Potongan ${money(it)} diterapkan") }
                         .onFailure { promoError = it.message }
                 }, Modifier, kind = ButtonKind.Promo)
             }
@@ -544,7 +545,7 @@ private fun PriceSummary(vm: HolidayViewModel, order: LocalOrder, promo: String,
     val count = order.quantity
     val hotel = order.kind.equals("hotel", true)
     val rates = remember(order, vm.catalog) {
-        if (hotel) {
+        if (order.kind == "paket") emptyList() else if (hotel) {
             val property = vm.hotel(order.productId.substringBefore(':'))
             val room = vm.catalog.rooms.find { it.code == order.productId.substringAfter(':') }
             val nights = ChronoUnit.DAYS.between(order.start, order.end).toInt()
@@ -793,7 +794,7 @@ internal fun VoucherScreen(vm: HolidayViewModel, nav: NavController, id: String)
     }
     val hotel = o.kind.equals("hotel", true)
     val names = vm.travelersOf(id)
-    val stay = if (hotel) "${shortDate(o.start)}, 14.00 – ${shortDate(o.end)}, 12.00" else o.detail.substringAfter(" · ").substringBefore(" · ") + " · " + dateRange(o.start, o.end)
+    val stay = if (hotel) "${shortDate(o.start)}, 14.00 – ${shortDate(o.end)}, 12.00" else if (o.kind == "paket") dateRange(o.start, o.end) else o.detail.substringAfter(" · ").substringBefore(" · ") + " · " + dateRange(o.start, o.end)
     val qr = remember(o.code) { BookingTicket.qr(o.code).asImageBitmap() }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -808,7 +809,7 @@ internal fun VoucherScreen(vm: HolidayViewModel, nav: NavController, id: String)
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.Md)) {
                 Image(qr, "Kode QR ${if (hotel) "voucher" else "e-tiket"} ${o.code}", Modifier.size(160.dp).clip(Radius.Lg)
                     .border(2.dp, HolidayColors.Ink, Radius.Lg).padding(Space.Sm))
-                Text("Tunjukkan kode ini saat ${if (hotel) "check-in" else "naik"}", style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
+                Text("Tunjukkan kode ini saat ${if (hotel) "check-in" else if (o.kind == "paket") "naik dan check-in" else "naik"}", style = MaterialTheme.typography.bodySmall, color = HolidayColors.InkMuted)
             }
         }
         HolidayCard {

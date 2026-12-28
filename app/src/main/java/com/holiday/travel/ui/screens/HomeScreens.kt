@@ -64,6 +64,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,6 +81,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.holiday.travel.HolidayViewModel
+import com.holiday.travel.PROMO_LIMIT
 import com.holiday.travel.Search
 import com.holiday.travel.code
 import com.holiday.travel.dateRange
@@ -92,6 +94,7 @@ import com.holiday.travel.ui.components.BrandMark
 import com.holiday.travel.ui.components.CircleIconButton
 import com.holiday.travel.ui.components.HolidayButton
 import com.holiday.travel.ui.components.HolidayCard
+import com.holiday.travel.ui.components.InfoCard
 import com.holiday.travel.ui.components.LocalNavInset
 import com.holiday.travel.ui.components.LocalReduceMotion
 import com.holiday.travel.ui.components.Page
@@ -111,7 +114,9 @@ import com.holiday.travel.ui.components.reveal
 import com.holiday.travel.ui.theme.HolidayColors
 import com.holiday.travel.ui.theme.Radius
 import com.holiday.travel.ui.theme.Space
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private data class HeroSlide(
@@ -354,6 +359,12 @@ internal fun HomeScreen(vm: HolidayViewModel, nav: NavController, isActive: Bool
                 HomeSearchSection(vm, nav)
             }
 
+            item(key = "package") {
+                Box(Modifier.padding(horizontal = Space.Page).padding(bottom = Space.Lg)) {
+                    InfoCard("Paket liburan", "Hotel, pesawat, dan kereta dalam satu pesanan", onClick = { nav.navigate(Route.Packages) })
+                }
+            }
+
             if (recent != null) {
                 item(key = "recent") {
                     Column(
@@ -382,7 +393,7 @@ internal fun HomeScreen(vm: HolidayViewModel, nav: NavController, isActive: Bool
                     verticalArrangement = Arrangement.spacedBy(Space.Md)
                 ) {
                     SectionTitle("Promo spesial untukmu")
-                    PromoCarousel(vm.owner, isActive && !listState.isScrollInProgress)
+                    PromoCarousel(vm, isActive && !listState.isScrollInProgress)
                 }
             }
 
@@ -575,7 +586,11 @@ private fun HeroRecommendationCarousel(
 
 /** Slideshow kode promo otomatis setiap 4,5 detik dengan tema Merah Scarlet sesuai referensi. */
 @Composable
-private fun PromoCarousel(owner: String?, isActive: Boolean) {
+private fun PromoCarousel(vm: HolidayViewModel, isActive: Boolean) {
+    val owner = vm.owner
+    val left by produceState(emptyMap<String, Int>(), owner, vm.revision) {
+        value = withContext(Dispatchers.IO) { vm.promoLeft() }
+    }
     val context = LocalContext.current
     val notice = rememberNotice()
     val prefs = remember(context) {
@@ -606,6 +621,7 @@ private fun PromoCarousel(owner: String?, isActive: Boolean) {
     }
 
     fun copyCode(code: String) {
+        if (left[code] == 0) { notice("Kode $code sudah habis kamu pakai."); return }
         context.getSystemService(ClipboardManager::class.java)
             .setPrimaryClip(ClipData.newPlainText("Kode promo", code))
         notice("Kode $code disalin! Tempel saat pembayaran.")
@@ -658,6 +674,13 @@ private fun PromoCarousel(owner: String?, isActive: Boolean) {
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    left[promo.code]?.let {
+                        Text(
+                            if (it > 0) "Sisa $it dari $PROMO_LIMIT kali pakai" else "Kuota habis",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (it > 0) HolidayColors.PromoText else HolidayColors.InkMuted
+                        )
+                    }
                 }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -762,7 +785,7 @@ private fun PromoCarousel(owner: String?, isActive: Boolean) {
                 }
             },
             title = { Text("Promo ${p.code}", style = MaterialTheme.typography.titleLarge) },
-            text = { Text(p.terms, style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted) },
+            text = { Text("${p.terms} Maksimal $PROMO_LIMIT kali per akun.", style = MaterialTheme.typography.bodyMedium, color = HolidayColors.InkMuted) },
             containerColor = HolidayColors.Surface
         )
     }

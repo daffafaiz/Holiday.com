@@ -145,3 +145,41 @@ internal fun Search.ticketOffer(ticket: JSONObject): BookingOffer {
         returnUnitPrice = returnFare
     )
 }
+
+/** Satu paket: pergi naik pesawat, menginap, pulang naik kereta. Harganya jumlah ketiga bagian. */
+internal data class TripPackage(val city: String, val hotel: JSONObject, val flight: JSONObject, val rate: Rate)
+
+private class PackagePlan(val city: String, val airport: String, val station: String, val hotel: String, val flight: String, val train: String)
+
+// Hanya kota yang punya bandara, stasiun, dan hotel di katalog.
+private val packagePlans = listOf(
+    PackagePlan("yog", "YIA", "YK", "h7", "p2", "k3"),
+    PackagePlan("sby", "SUB", "SGU", "h13", "p2", "k1"),
+    PackagePlan("bdg", "BDO", "BD", "h10", "p2", "k2"),
+)
+
+internal fun Catalog.tripPackages(start: LocalDate, end: LocalDate, people: Int): List<TripPackage> {
+    val room = rooms.first { it.code == "r2" }
+    val roomCount = (people + room.getInt("max") - 1) / room.getInt("max")
+    return packagePlans.map { plan ->
+        val hotel = requireNotNull(hotelById(plan.hotel))
+        val flight = tickets("pesawat").first { it.code == plan.flight }
+        val train = tickets("kereta").first { it.code == plan.train }
+        val trip = Search(start = start, end = end, adults = people, rooms = roomCount)
+        val parts = listOf(
+            trip.copy(kind = "Pesawat", origin = "CGK", dest = plan.airport).ticketOffer(flight),
+            trip.copy(kind = "Hotel", city = plan.city).roomOffer(hotel, room),
+            trip.copy(kind = "Kereta", origin = plan.station, dest = "GMR", start = end).ticketOffer(train),
+        )
+        val total = parts.sumOf { it.subtotal }
+        val offer = BookingOffer(
+            productId = "paket:${plan.city}", kind = "paket",
+            title = "Paket ${city(plan.city).displayName} · ${trip.nights + 1} hari ${trip.nights} malam",
+            detail = "Pergi ${flight.displayName} ${flight.getString("k")}, ${flight.getString("j")} · " +
+                "${hotel.displayName}, ${room.displayName}, $roomCount kamar · " +
+                "Pulang ${train.displayName}, ${train.getString("j")}",
+            start = start, end = end, unitPrice = total, travelerCount = people, parts = parts
+        )
+        TripPackage(plan.city, hotel, flight, Rate(offer, 0))
+    }
+}

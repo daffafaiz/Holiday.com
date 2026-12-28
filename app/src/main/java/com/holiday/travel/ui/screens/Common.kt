@@ -32,6 +32,8 @@ internal object Route {
     const val Results = "hasil"
     const val Calendar = "kalender"
     const val Map = "peta"
+    const val Packages = "paket"
+    const val BookingLog = "log-pemesanan"
     const val Booker = "pemesan"
     const val PriceChanged = "harga-berubah"
     const val Timeout = "waktu-habis"
@@ -180,5 +182,6 @@ private const val PHOTO_CREDITS = "Foto kota (dipotong): Pulau Padar oleh Yus Ju
     "Tugu Pahlawan oleh P. Hughes, CC BY 4.0. Gedung Sate oleh leemey, CC BY 2.0. Monas oleh Bonar Gultom, CC BY 2.0."
 
 internal const val TERMS_NOTE = "Holiday.com versi ini adalah aplikasi tugas kuliah. Pemesanan, pembayaran, dan refund " +
-    "hanya simulasi. Nama, email, dan nomor HP akun tersimpan di Supabase. Pesanan, penumpang, ulasan, dan foto " +
+    "hanya simulasi. Nama, email, nomor HP, dan log pemesanan (kode, judul, status, total) tersimpan di Supabase. " +
+    "Data penumpang, voucher, ulasan, dan foto " +
     "yang kamu unggah hanya tersimpan di HP ini.\n\n" + PHOTO_CREDITS

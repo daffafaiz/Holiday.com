@@ -13,6 +13,8 @@ import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.Instant
+import java.time.OffsetDateTime
 
 internal data class SupabaseUser(
     val id: String,
@@ -294,6 +296,41 @@ internal object SupabaseClient {
             requireConfigured()
             requestRaw("POST", "/rest/v1/rpc/delete_own_account", accessToken = accessToken, body = "{}")
             Unit
+        }
+    }
+
+    // ---------- PostgREST: Log pemesanan ----------
+
+    /** Baris yang sudah ada dilewati server, jadi seluruh log HP aman dikirim ulang. */
+    suspend fun pushBookingLogs(accessToken: String, events: List<LocalEvent>): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            requireConfigured()
+            val rows = events.map {
+                JSONObject().put("order_id", it.orderId).put("seq", it.seq).put("code", it.code).put("title", it.title)
+                    .put("message", it.message).put("total", it.total).put("zone", it.zone)
+                    .put("logged_at", Instant.ofEpochMilli(it.time).toString())
+            }
+            requestRaw(
+                "POST", "/rest/v1/booking_logs?on_conflict=order_id,seq", accessToken = accessToken,
+                body = JSONArray(rows).toString(),
+                extraHeaders = mapOf("Prefer" to "resolution=ignore-duplicates,return=minimal")
+            )
+            Unit
+        }
+    }
+
+    suspend fun fetchBookingLogs(accessToken: String): Result<List<LocalEvent>> = withContext(Dispatchers.IO) {
+        runCatching {
+            requireConfigured()
+            val raw = requestRaw(
+                "GET", "/rest/v1/booking_logs?select=order_id,seq,code,title,message,total,zone,logged_at" +
+                    "&order=logged_at.desc,seq.desc&limit=100", accessToken = accessToken
+            )
+            JSONArray(raw).objects().map {
+                LocalEvent(it.getString("order_id"), it.getString("title"), it.getString("message"),
+                    OffsetDateTime.parse(it.getString("logged_at")).toInstant().toEpochMilli(), it.getString("zone"),
+                    it.getLong("seq"), it.getString("code"), it.getLong("total"))
+            }
         }
     }
 

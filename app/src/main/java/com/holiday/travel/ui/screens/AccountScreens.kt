@@ -183,6 +183,7 @@ internal fun AccountScreen(vm: HolidayViewModel, nav: NavController) {
                 )
             }
             MenuCard("Penumpang tersimpan", "Kelola data penumpang") { nav.navigate(Route.Travelers) }
+            MenuCard("Log pemesanan", "Catatan pesan, bayar, dan batal") { nav.navigate(Route.BookingLog) }
             MenuCard("Ulasan saya", "Riwayat ulasan") { nav.navigate("ulasan-saya") }
             MenuCard("Pengaturan", "Mode gelap, notifikasi, dan animasi") { nav.navigate(Route.Settings) }
             MenuCard("Keamanan dan perangkat", "Sesi di HP ini dan hapus akun") { nav.navigate(Route.Security) }

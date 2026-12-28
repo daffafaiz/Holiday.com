@@ -161,4 +161,60 @@ class BookingStoreTest {
         assertTrue(store.cancel("owner", id, 0L))
         assertEquals(1, store.available(inbound))
     }
+
+    @Test
+    fun promoRunsOutPerAccountAndCancellationReturnsIt() {
+        fun use(n: Int) = hold("promo-$n", offer.copy(productId = "h$n:r1"), "HEMAT50")
+        val ids = (1..PROMO_LIMIT).map(::use)
+        assertEquals(0, store.promoLeft("owner")["HEMAT50"])
+        assertEquals(PROMO_LIMIT, store.promoLeft("other")["HEMAT50"])
+        assertTrue(runCatching { use(9) }.exceptionOrNull() is IllegalArgumentException)
+        // Pesanan yang sudah memakai jatah terakhir tetap bisa dilanjutkan ke pembayaran.
+        assertEquals(50_000L, store.previewPromo("owner", ids.last(), "HEMAT50", 1_000_000L))
+        assertEquals(50_000L, store.setPayment("owner", ids.last(), "QRIS", "HEMAT50").discount)
+        assertTrue(store.cancel("owner", ids.first(), 0L))
+        assertEquals(1, store.promoLeft("owner")["HEMAT50"])
+        assertNotNull(use(9))
+    }
+
+    @Test
+    fun packageHoldsAndReleasesHotelFlightAndTrainTogether() {
+        val catalog = Catalog(InstrumentationRegistry.getInstrumentation().targetContext)
+        val pack = catalog.tripPackages(checkIn, checkIn.plusDays(2), 3).first().rate.offer
+        val (flight, hotel, train) = pack.parts
+        assertEquals(listOf("pesawat", "hotel", "kereta"), pack.parts.map { it.kind })
+        assertEquals(listOf(3, 2, 3), pack.parts.map { it.quantity })
+        assertEquals(checkIn.plusDays(2), train.start)
+        assertEquals(flight.subtotal + hotel.subtotal + train.subtotal, pack.subtotal)
+        val before = pack.parts.map(store::available)
+        fun book(key: String) = store.hold("owner", key, pack, "Tamu", "test@example.com", "0800000000", listOf("A", "B", "C"), "QRIS", "")
+        val id = book("paket-1")
+        assertEquals(before.zip(pack.parts) { left, part -> left - part.quantity }, pack.parts.map(store::available))
+        // Kamar tinggal satu: paket kedua gagal utuh tanpa menahan kursi.
+        assertEquals(0, store.available(pack))
+        val held = pack.parts.map(store::available)
+        assertTrue(runCatching { book("paket-2") }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(held, pack.parts.map(store::available))
+        assertTrue(store.pay("owner", id))
+        assertTrue(store.cancel("owner", id, 0L))
+        assertEquals(before, pack.parts.map(store::available))
+    }
+
+    @Test
+    fun upgradingAnOldDatabaseKeepsOrdersAndAppliesThePromoLimit() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "upgrade-test.db"
+        context.deleteDatabase(name)
+        try {
+            BookingStore(context, name, time).use { old ->
+                old.hold("owner", "lama", offer, "Tamu", "test@example.com", "0800000000", listOf("Tamu"), "QRIS", "HEMAT50")
+                old.writableDatabase.execSQL("UPDATE promos SET quota=100")
+                old.writableDatabase.version = 2
+            }
+            BookingStore(context, name, time).use { new ->
+                assertEquals(1, new.list("owner").size)
+                assertEquals(PROMO_LIMIT - 1, new.promoLeft("owner")["HEMAT50"])
+            }
+        } finally { context.deleteDatabase(name) }
+    }
 }

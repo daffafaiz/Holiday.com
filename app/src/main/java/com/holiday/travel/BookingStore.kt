@@ -26,7 +26,9 @@ data class BookingOffer(
     val returnTrip: Boolean = false,
     val returnProductId: String = productId,
     val returnUnitPrice: Long? = null,
-    val customSubtotal: Long? = null
+    val customSubtotal: Long? = null,
+    /** Isi paket. Tiap bagian mengunci stoknya sendiri; kosong untuk pesanan biasa. */
+    val parts: List<BookingOffer> = emptyList()
 ) {
     val isHotel get() = kind.equals("hotel", true)
     val units: Long get() = when {
@@ -62,14 +64,18 @@ internal data class LocalOrder(
     }
 }
 
-internal data class LocalEvent(val orderId: String, val title: String, val message: String, val time: Long, val zone: String)
+internal data class LocalEvent(val orderId: String, val title: String, val message: String, val time: Long, val zone: String,
+                               val seq: Long, val code: String, val total: Long)
 internal data class LocalReview(val orderId: String, val title: String, val score: Int, val body: String, val photo: String)
+
+/** Berapa kali satu akun boleh memakai kode promo yang sama. */
+internal const val PROMO_LIMIT = 3
 
 internal class BookingStore(
     context: Context,
     databaseName: String? = "reservations.db",
     private val clock: Clock = Clock.systemUTC()
-) : SQLiteOpenHelper(context.applicationContext, databaseName, null, 2) {
+) : SQLiteOpenHelper(context.applicationContext, databaseName, null, 3) {
     @Volatile private var nextExpiryAt: Long = 0L
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -105,7 +111,7 @@ internal class BookingStore(
         db.execSQL("CREATE TABLE promos(code TEXT PRIMARY KEY,minimum INTEGER NOT NULL,quota INTEGER NOT NULL,ends_at INTEGER NOT NULL)")
         val end = clock.instant().plus(365, ChronoUnit.DAYS).toEpochMilli()
         db.execSQL(
-            "INSERT INTO promos VALUES('LIBURAN10',500000,100,?),('HEMAT50',400000,100,?),('TERBANG15',800000,100,?),('WEEKEND75',600000,100,?)",
+            "INSERT INTO promos VALUES('LIBURAN10',500000,$PROMO_LIMIT,?),('HEMAT50',400000,$PROMO_LIMIT,?),('TERBANG15',800000,$PROMO_LIMIT,?),('WEEKEND75',600000,$PROMO_LIMIT,?)",
             arrayOf(end, end, end, end)
         )
     }
@@ -118,6 +124,8 @@ internal class BookingStore(
                 arrayOf(end, end, end, end)
             )
         }
+        // Kuota lama 100 dihitung bersama satu HP. Sejak versi 3 kuota berlaku per akun.
+        if (oldVersion < 3) db.execSQL("UPDATE promos SET quota=$PROMO_LIMIT")
     }
 
     private fun <T> transaction(block: SQLiteDatabase.() -> T): T {
@@ -183,7 +191,7 @@ internal class BookingStore(
         require(o.units in 1..365 && o.end >= o.start && o.unitPrice > 0 && o.quantity > 0 && o.capacity > 0 && o.travelerCount > 0) { "Pilihan tanggal atau jumlah perjalanan tidak valid." }
     }
 
-    fun available(o: BookingOffer): Int = read {
+    fun available(o: BookingOffer): Int = if (o.parts.isNotEmpty()) o.parts.minOf { available(it) / it.quantity } else read {
         validate(o)
         val needed = o.inventoryDays.groupingBy { it }.eachCount()
         needed.minOf { (slot, count) ->
@@ -212,13 +220,25 @@ internal class BookingStore(
         }
     }
 
-    private fun SQLiteDatabase.discount(code: String, subtotal: Long): Long {
+    /**
+     * Sisa pemakaian tiap kode untuk satu akun. Pesanan batal atau kedaluwarsa mengembalikan jatahnya.
+     * `except` adalah pesanan yang sedang dibayar, agar kodenya sendiri tidak dihitung dua kali.
+     * shortcut: limit dihitung dari database HP dan kembali penuh setelah pasang ulang, pindahkan ke server bila promo bernilai uang.
+     */
+    private fun SQLiteDatabase.promoLeft(owner: String, except: String = ""): Map<String, Int> =
+        rows("""SELECT code, max(0, quota - (SELECT count(*) FROM orders WHERE owner=? AND promo=promos.code AND id<>?
+            AND status IN ('HELD','CONFIRMED','COMPLETED'))) FROM promos WHERE ends_at>?""",
+            owner,except,clock.millis().toString()) { it.getString(0) to it.getInt(1) }.toMap()
+
+    fun promoLeft(owner: String): Map<String, Int> = read { promoLeft(owner, "") }
+
+    private fun SQLiteDatabase.discount(owner: String, code: String, subtotal: Long, except: String = ""): Long {
         if (code.isEmpty()) return 0
-        val active = rows("""SELECT minimum FROM promos WHERE code=? AND ends_at>? AND quota >
-            (SELECT count(*) FROM orders WHERE promo=? AND status IN ('HELD','CONFIRMED','COMPLETED'))""",
-            code,clock.millis().toString(),code) { it.getLong(0) }.firstOrNull()
-        require(active != null) { "Kode tidak tersedia. Periksa kode atau hapus untuk lanjut." }
-        require(subtotal >= active) { "Minimum transaksi untuk kode ini belum tercapai." }
+        val left = promoLeft(owner, except)[code]
+        require(left != null) { "Kode tidak tersedia. Periksa kode atau hapus untuk lanjut." }
+        require(left > 0) { "Kode $code sudah habis. Batasnya $PROMO_LIMIT kali per akun." }
+        val minimum = rows("SELECT minimum FROM promos WHERE code=?",code) { it.getLong(0) }.first()
+        require(subtotal >= minimum) { "Minimum transaksi untuk kode ini belum tercapai." }
         return when (code) {
             "HEMAT50" -> 50_000L
             "WEEKEND75" -> 75_000L
@@ -227,7 +247,7 @@ internal class BookingStore(
         }
     }
 
-    fun previewPromo(code: String, subtotal: Long): Long = read { discount(code, subtotal) }
+    fun previewPromo(owner: String, id: String, code: String, subtotal: Long): Long = read { discount(owner, code, subtotal, id) }
 
     fun hold(owner: String, request: String, o: BookingOffer, contact: String, email: String, phone: String,
              travelers: List<String>, method: String, promo: String): String = transaction {
@@ -237,7 +257,7 @@ internal class BookingStore(
         require(owner.isNotBlank() && travelers.size == o.travelerCount && travelers.all { it.isNotBlank() }) { "Lengkapi data setiap tamu atau penumpang." }
         val id = UUID.randomUUID().toString()
         val code = "HC" + UUID.randomUUID().toString().replace("-","").take(10).uppercase()
-        val disc = discount(promo,o.subtotal)
+        val disc = discount(owner,promo,o.subtotal)
         val now = clock.millis()
         execSQL("""INSERT INTO orders(id,code,owner,request_key,title,detail,kind,product,start,end,quantity,
             unit_price,subtotal,discount,promo,total,zone,free_until,fee_pct,method,status,deadline,ends_at,contact,email,phone,created_at)
@@ -245,14 +265,16 @@ internal class BookingStore(
             arrayOf(id,code,owner,request,o.title,o.detail,o.kind,o.productId,o.start.toString(),o.end.toString(),o.quantity,
                 o.unitPrice,o.subtotal,disc,promo,o.subtotal-disc,o.zoneId,if (o.freeCancellation) o.cancelDeadline else 0L,
                 if (o.freeCancellation) 25 else 100,method,"HELD",now+900000L,o.endTime,contact,email,phone,now))
-        o.inventoryDays.forEach { (product, day) ->
-            execSQL("INSERT OR IGNORE INTO room_inventory(product,day,total) VALUES(?,?,?)",arrayOf(product,day.toString(),o.capacity))
-            val count = compileStatement("UPDATE room_inventory SET held=held+? WHERE product=? AND day=? AND total-held-booked>=?").use {
-                it.bindLong(1,o.quantity.toLong()); it.bindString(2,product); it.bindString(3,day.toString()); it.bindLong(4,o.quantity.toLong())
-                it.executeUpdateDelete()
+        o.parts.ifEmpty { listOf(o) }.forEach { part ->
+            part.inventoryDays.forEach { (product, day) ->
+                execSQL("INSERT OR IGNORE INTO room_inventory(product,day,total) VALUES(?,?,?)",arrayOf(product,day.toString(),part.capacity))
+                val count = compileStatement("UPDATE room_inventory SET held=held+? WHERE product=? AND day=? AND total-held-booked>=?").use {
+                    it.bindLong(1,part.quantity.toLong()); it.bindString(2,product); it.bindString(3,day.toString()); it.bindLong(4,part.quantity.toLong())
+                    it.executeUpdateDelete()
+                }
+                require(count == 1) { "Stok untuk tanggal ini tidak mencukupi. Pilih tanggal atau jumlah lain." }
+                execSQL("INSERT INTO inventory_holds(order_id,product,day,quantity) VALUES(?,?,?,?)",arrayOf(id,product,day.toString(),part.quantity))
             }
-            require(count == 1) { "Stok untuk tanggal ini tidak mencukupi. Pilih tanggal atau jumlah lain." }
-            execSQL("INSERT INTO inventory_holds(order_id,product,day,quantity) VALUES(?,?,?,?)",arrayOf(id,product,day.toString(),o.quantity))
         }
         travelers.forEach { execSQL("INSERT INTO booking_travelers VALUES(?,?)",arrayOf(id,it)) }
         status(id,"HELD","Pesanan dibuat. Menunggu pembayaran.")
@@ -285,7 +307,7 @@ internal class BookingStore(
     fun setPayment(owner: String, id: String, method: String, promo: String): LocalOrder = transaction {
         val o = find(owner,id) ?: error("Pesanan tidak ditemukan.")
         require(o.status == "HELD") { "Waktu pembayaran habis. Cari ulang untuk memesan." }
-        val disc = discount(promo.trim().uppercase(), o.subtotal)
+        val disc = discount(owner, promo.trim().uppercase(), o.subtotal, id)
         execSQL("UPDATE orders SET method=?,promo=?,discount=?,total=? WHERE id=?",
             arrayOf(method,promo.trim().uppercase(),disc,o.subtotal-disc,id))
         requireNotNull(find(owner,id))
@@ -328,8 +350,9 @@ internal class BookingStore(
     fun events(owner: String,id: String? = null): List<LocalEvent> = read {
         val where = if (id == null) "" else " AND o.id=?"
         val params = if (id == null) arrayOf(owner) else arrayOf(owner,id)
-        rows("SELECT o.id,o.title,h.message,h.time,o.zone FROM orders o JOIN status_history h ON h.order_id=o.id WHERE owner=?" + where + " ORDER BY h.id DESC",*params) {
-            LocalEvent(it.getString(0),it.getString(1),it.getString(2),it.getLong(3),it.getString(4))
+        rows("SELECT o.id,o.title,h.message,h.time,o.zone,h.id,o.code,o.total FROM orders o JOIN status_history h ON h.order_id=o.id WHERE owner=?" + where + " ORDER BY h.id DESC",*params) {
+            LocalEvent(it.getString(0),it.getString(1),it.getString(2),it.getLong(3),it.getString(4),
+                it.getLong(5),it.getString(6),it.getLong(7))
         }
     }
 

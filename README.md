@@ -73,7 +73,9 @@ Holiday.com bisa dijalankan di Android 8.0 atau versi yang lebih baru.
 ## Pembaruan aplikasi
 
 - **Masuk** tetap menampilkan tombol Google saat daftar penyedia login gagal dimuat.
-- **Beranda** menyediakan tombol Simpan semua promo untuk menyimpan kode di perangkat.
+- **Beranda** menyediakan tombol Simpan semua promo untuk menyimpan kode di perangkat. Tiap kode bisa dipakai 3 kali per akun, dan sisanya tampil di kartu promo.
+- **Paket liburan** di Beranda menggabungkan pesawat, hotel, dan kereta dalam satu pesanan.
+- **Akun → Log pemesanan** mencatat setiap pesan, bayar, dan batal.
 - **Pembayaran** merinci tarif per malam atau perjalanan, diskon, dan total bayar.
 - **Detail Pesanan** menampilkan QRIS atau nomor virtual account dan memungkinkan pengguna melanjutkan pembayaran dengan metode yang sudah dipilih.
 
@@ -106,11 +108,12 @@ Simpan `SUPABASE_URL` dan `SUPABASE_PUBLISHABLE_KEY` di `local.properties` yang 
 | --- | --- | --- |
 | [`setup/oauth_profiles.sql`](supabase/setup/oauth_profiles.sql) | Tabel `profiles`, RLS, trigger profil | Sudah dijalankan |
 | [`setup/delete_account.sql`](supabase/setup/delete_account.sql) | Fungsi `delete_own_account` untuk menghapus akun sendiri | Sudah dijalankan 15 Desember 2026 |
+| [`setup/booking_logs.sql`](supabase/setup/booking_logs.sql) | Tabel `booking_logs` untuk log pemesanan, RLS | Sudah dijalankan 28 Desember 2026 |
 | [`migrations/…0001_holiday_auth_schema.sql`](supabase/migrations/20261214000001_holiday_auth_schema.sql) | Skema lengkap untuk proyek kosong | Jangan dijalankan |
 
 Migrasi lengkap bertabrakan dengan skema yang sudah aktif. Skrip itu membuka kembali izin tulis pada seluruh kolom `profiles`, termasuk `role`, dan mengganti trigger profil dengan versi yang tidak menyimpan foto Google.
 
-Supabase hanya menyimpan akun: identitas login, nama, email, nomor HP dan alamat foto Google, di `auth.users` dan `public.profiles`. Pesanan, penumpang, ulasan dan foto profil yang diunggah tetap di HP.
+Supabase menyimpan akun (identitas login, nama, email, nomor HP dan alamat foto Google, di `auth.users` dan `public.profiles`) serta log pemesanan di `public.booking_logs`. Pesanan lengkap, penumpang, ulasan dan foto profil yang diunggah tetap di HP.
 
 **Akun → Keamanan dan perangkat → Hapus akun** menghapus akun di `auth.users` beserta profilnya, lalu data di HP. Jika server tidak terjangkau, tidak ada yang dihapus dan aplikasi meminta pengguna mencoba lagi. Akun uji lokal pada build debug hanya dihapus dari HP.
 
